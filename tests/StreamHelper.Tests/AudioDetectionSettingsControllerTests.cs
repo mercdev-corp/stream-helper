@@ -164,4 +164,76 @@ public sealed class AudioDetectionSettingsControllerTests
         Assert.AreEqual(2.2, controller.SavedLagWindow);
         Assert.AreEqual(25.0, controller.SavedTolerance);
     }
+
+    [TestMethod]
+    public void Controller_MasterEnableCheckBox_DisablesAndRestoresDependentControls_PreservingSavedValues()
+    {
+        using var chkEnable = new CheckBox();
+        using var chkSimple = new CheckBox();
+        using var trkTolerance = new TrackBar { Minimum = 0, Maximum = 40 };
+        using var lblTolerance = new Label();
+        using var trkLag = new TrackBar { Minimum = 0, Maximum = 30 };
+        using var lblLag = new Label();
+
+        bool? savedEnabled = null;
+        bool? notifiedEnabled = null;
+
+        var controller = new AudioDetectionSettingsController(
+            chkEnable,
+            chkSimple,
+            trkTolerance,
+            lblTolerance,
+            trkLag,
+            lblLag,
+            initialDetectionEnabled: true,
+            initialSimpleMode: false,
+            initialToleranceDb: 16.0,
+            initialLagWindowSeconds: 1.4,
+            saveDetectionEnabled: e => savedEnabled = e,
+            onDetectionEnabledChanged: e => notifiedEnabled = e);
+
+        Assert.IsTrue(chkEnable.Checked);
+        Assert.IsTrue(chkSimple.Enabled);
+        Assert.IsTrue(trkLag.Enabled);
+        Assert.IsTrue(trkTolerance.Enabled);
+
+        // Uncheck master enable -> dependent controls disabled, saved values preserved
+        chkEnable.Checked = false;
+
+        Assert.IsFalse(savedEnabled!.Value);
+        Assert.IsFalse(notifiedEnabled!.Value);
+        Assert.IsFalse(controller.SavedDetectionEnabled);
+        Assert.IsFalse(chkSimple.Enabled);
+        Assert.IsFalse(trkLag.Enabled);
+        Assert.IsFalse(trkTolerance.Enabled);
+        Assert.AreEqual(16.0, controller.SavedTolerance);
+        Assert.AreEqual(1.4, controller.SavedLagWindow);
+        Assert.AreEqual(16, trkTolerance.Value);
+        Assert.AreEqual(14, trkLag.Value);
+
+        // Re-check -> controls restored
+        chkEnable.Checked = true;
+
+        Assert.IsTrue(savedEnabled.Value);
+        Assert.IsTrue(notifiedEnabled.Value);
+        Assert.IsTrue(controller.SavedDetectionEnabled);
+        Assert.IsTrue(chkSimple.Enabled);
+        Assert.IsTrue(trkLag.Enabled);
+        Assert.IsTrue(trkTolerance.Enabled);
+        Assert.AreEqual(16, trkTolerance.Value);
+        Assert.AreEqual(14, trkLag.Value);
+
+        // If simple mode was enabled while disabling and re-enabling, tolerance stays disabled
+        chkSimple.Checked = true;
+        chkEnable.Checked = false;
+        Assert.IsFalse(chkSimple.Enabled);
+        Assert.IsFalse(trkLag.Enabled);
+        Assert.IsFalse(trkTolerance.Enabled);
+
+        chkEnable.Checked = true;
+        Assert.IsTrue(chkSimple.Enabled);
+        Assert.IsTrue(chkSimple.Checked);
+        Assert.IsTrue(trkLag.Enabled);
+        Assert.IsFalse(trkTolerance.Enabled);
+    }
 }

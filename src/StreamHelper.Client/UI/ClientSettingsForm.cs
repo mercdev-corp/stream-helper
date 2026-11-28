@@ -54,6 +54,7 @@ public sealed class ClientSettingsForm : Form
     private NumericUpDown _numSkippedPeriod = null!;
     private Label _lblObsAudio = null!;
     private ComboBox _cboObsAudio = null!;
+    private CheckBox _chkEnableAudioDetection = null!;
     private CheckBox _chkSimpleAudioDetection = null!;
     private Label _lblAudioLagWindow = null!;
     private Label _lblAudioLagWindowVal = null!;
@@ -92,6 +93,7 @@ public sealed class ClientSettingsForm : Form
     private readonly Action<double, bool>? _onAudioDetectionConfigChanged;
     private readonly Action<double, bool, double>? _onAudioDetectionConfigChangedWithLag;
     private readonly Action<int>? _onSkippedFramesPeriodChanged;
+    private readonly Action<bool>? _onAudioDetectionEnabledChanged;
 
     internal void MarkLoadedForTesting() => _isLoaded = true;
 
@@ -116,6 +118,7 @@ public sealed class ClientSettingsForm : Form
     internal NumericUpDown SkippedFramesPeriodNumeric => _numSkippedPeriod;
     internal Label ObsAudioLabel => _lblObsAudio;
     internal ComboBox ObsAudioComboBox => _cboObsAudio;
+    internal CheckBox EnableAudioDetectionCheckBox => _chkEnableAudioDetection;
     internal CheckBox SimpleAudioIssueDetectionCheckBox => _chkSimpleAudioDetection;
     internal TrackBar AudioLagWindowTrackBar => _trkAudioLagWindow;
     internal Label AudioLagWindowValueLabel => _lblAudioLagWindowVal;
@@ -155,7 +158,8 @@ public sealed class ClientSettingsForm : Form
         Action<bool, string?, string?>? onGameAudioChanged = null,
         Action<double, bool>? onAudioDetectionConfigChanged = null,
         Action<int>? onSkippedFramesPeriodChanged = null,
-        Action<double, bool, double>? onAudioDetectionConfigChangedWithLag = null)
+        Action<double, bool, double>? onAudioDetectionConfigChangedWithLag = null,
+        Action<bool>? onAudioDetectionEnabledChanged = null)
     {
         _settings = settings;
         _udpListener = udpListener;
@@ -173,6 +177,7 @@ public sealed class ClientSettingsForm : Form
         _onAudioDetectionConfigChanged = onAudioDetectionConfigChanged;
         _onSkippedFramesPeriodChanged = onSkippedFramesPeriodChanged;
         _onAudioDetectionConfigChangedWithLag = onAudioDetectionConfigChangedWithLag;
+        _onAudioDetectionEnabledChanged = onAudioDetectionEnabledChanged;
 
         InitializeComponent();
         WindowPositionHelper.RestorePosition(this, _settings.SettingsWindowX, _settings.SettingsWindowY);
@@ -290,7 +295,7 @@ public sealed class ClientSettingsForm : Form
         _pnlSinglePc = new Panel
         {
             Location = new Point(0, 85),
-            Size = new Size(420, 404)
+            Size = new Size(420, 432)
         };
 
         _lblMicrophone = new Label
@@ -350,23 +355,30 @@ public sealed class ClientSettingsForm : Form
         _cboObsAudio.DrawItem += (s, e) => MicrophoneSelectionController.DrawItem(_cboObsAudio, e);
         _cboObsAudio.SelectedIndexChanged += CboObsAudio_SelectedIndexChanged;
 
+        _chkEnableAudioDetection = new CheckBox
+        {
+            Text = "Enable audio issue detection",
+            Location = new Point(20, 226),
+            AutoSize = true
+        };
+
         _lblAudioLagWindow = new Label
         {
             Text = "Audio lag compensation window:",
-            Location = new Point(20, 226),
+            Location = new Point(20, 254),
             AutoSize = true
         };
 
         _lblAudioLagWindowVal = new Label
         {
-            Location = new Point(260, 226),
+            Location = new Point(260, 254),
             AutoSize = true,
             Text = $"{_settings.AudioLagWindowSeconds:F1} s"
         };
 
         _trkAudioLagWindow = new TrackBar
         {
-            Location = new Point(20, 248),
+            Location = new Point(20, 276),
             Width = 380,
             Minimum = 0,
             Maximum = 30,
@@ -377,27 +389,27 @@ public sealed class ClientSettingsForm : Form
         _chkSimpleAudioDetection = new CheckBox
         {
             Text = "Simple audio issue detection",
-            Location = new Point(20, 298),
+            Location = new Point(20, 326),
             AutoSize = true
         };
 
         var lblAudioTolerance = new Label
         {
             Text = "Audio match tolerance:",
-            Location = new Point(20, 323),
+            Location = new Point(20, 351),
             AutoSize = true
         };
 
         _lblAudioMatchToleranceVal = new Label
         {
-            Location = new Point(220, 323),
+            Location = new Point(220, 351),
             Width = 60,
             Text = $"{_settings.AudioMatchToleranceDb} dB"
         };
 
         _trkAudioMatchTolerance = new TrackBar
         {
-            Location = new Point(20, 348),
+            Location = new Point(20, 376),
             Width = 380,
             Minimum = 0,
             Maximum = 40,
@@ -421,6 +433,7 @@ public sealed class ClientSettingsForm : Form
         _pnlSinglePc.Controls.Add(_numSkippedPeriod);
         _pnlSinglePc.Controls.Add(_lblObsAudio);
         _pnlSinglePc.Controls.Add(_cboObsAudio);
+        _pnlSinglePc.Controls.Add(_chkEnableAudioDetection);
         _pnlSinglePc.Controls.Add(_chkSimpleAudioDetection);
         _pnlSinglePc.Controls.Add(_lblAudioLagWindow);
         _pnlSinglePc.Controls.Add(_lblAudioLagWindowVal);
@@ -752,11 +765,21 @@ public sealed class ClientSettingsForm : Form
             {
                 ClientSize = targetSize;
             }
+
+            UpdateGameAudioControlEnabledState();
         }
         finally
         {
             _isApplyingLayout = false;
         }
+    }
+
+    private void UpdateGameAudioControlEnabledState()
+    {
+        if (_chkGameAudio == null || _cboGameAudioOutput == null) return;
+        bool gameAudioEnabled = _settings.Mode == ClientMode.DualPc || _settings.AudioIssueDetectionEnabled;
+        _chkGameAudio.Enabled = gameAudioEnabled;
+        _cboGameAudioOutput.Enabled = gameAudioEnabled;
     }
 
     private void LoadSettingsIntoControls()
@@ -782,14 +805,21 @@ public sealed class ClientSettingsForm : Form
             if (_audioDetectionController == null)
             {
                 _audioDetectionController = new AudioDetectionSettingsController(
+                    _chkEnableAudioDetection,
                     _chkSimpleAudioDetection,
                     _trkAudioMatchTolerance,
                     _lblAudioMatchToleranceVal,
                     _trkAudioLagWindow,
                     _lblAudioLagWindowVal,
+                    initialDetectionEnabled: _settings.AudioIssueDetectionEnabled,
                     initialSimpleMode: _settings.SimpleAudioIssueDetection,
                     initialToleranceDb: _settings.AudioMatchToleranceDb,
                     initialLagWindowSeconds: _settings.AudioLagWindowSeconds,
+                    saveDetectionEnabled: enabled =>
+                    {
+                        _settings.AudioIssueDetectionEnabled = enabled;
+                        _settings.Save();
+                    },
                     saveSimpleMode: simple =>
                     {
                         _settings.SimpleAudioIssueDetection = simple;
@@ -805,6 +835,11 @@ public sealed class ClientSettingsForm : Form
                         _settings.AudioLagWindowSeconds = lag;
                         _settings.Save();
                     },
+                    onDetectionEnabledChanged: enabled =>
+                    {
+                        UpdateGameAudioControlEnabledState();
+                        _onAudioDetectionEnabledChanged?.Invoke(enabled);
+                    },
                     onChanged: (tol, simple) =>
                     {
                         _onAudioDetectionConfigChanged?.Invoke(tol, simple);
@@ -816,10 +851,11 @@ public sealed class ClientSettingsForm : Form
             }
             else
             {
-                _audioDetectionController.ApplyState(_settings.SimpleAudioIssueDetection, _settings.AudioMatchToleranceDb, _settings.AudioLagWindowSeconds);
+                _audioDetectionController.ApplyState(_settings.AudioIssueDetectionEnabled, _settings.SimpleAudioIssueDetection, _settings.AudioMatchToleranceDb, _settings.AudioLagWindowSeconds);
             }
 
             ApplyLayoutForMode(_settings.Mode);
+            UpdateGameAudioControlEnabledState();
 
             if (_settings.Mode == ClientMode.SinglePc)
             {

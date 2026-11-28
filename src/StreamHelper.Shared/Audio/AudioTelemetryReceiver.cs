@@ -13,13 +13,32 @@ public sealed class AudioTelemetryReceiver : IDisposable
     private int _port;
     private bool _disposed;
 
-    public int Port => _port;
+    public int Port
+    {
+        get { lock (_lock) return _port; }
+    }
+
+    public bool IsListening
+    {
+        get { lock (_lock) return _udpClient != null; }
+    }
+
     public event Action<AudioTelemetryPacket, IPEndPoint>? PacketReceived;
 
     public AudioTelemetryReceiver(AudioCorrelationEngine engine, int port)
     {
         _engine = engine;
         _port = port;
+    }
+
+    public void SetPort(int newPort)
+    {
+        lock (_lock)
+        {
+            if (_port == newPort) return;
+            AppLogger.Info($"[TelemetryReceiver] Updated telemetry receiver port from {_port} to {newPort} (listening={_udpClient != null}).");
+            _port = newPort;
+        }
     }
 
     public void Start()

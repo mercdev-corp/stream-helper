@@ -35,6 +35,7 @@ public sealed class ObsMonitor : IObsMonitor
     private bool _isCaptureDeviceDisconnected;
     private bool _isCaptureDeviceMuted;
     private bool _isAudioSourceInCurrentScene = true;
+    private bool _audioMeteringEnabled = true;
     private string? _currentProgramSceneName;
     private readonly HashSet<string> _specialAudioInputs = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _availableAudioInputs = new();
@@ -56,6 +57,13 @@ public sealed class ObsMonitor : IObsMonitor
     public bool IsCaptureDeviceDisconnected => _isCaptureDeviceDisconnected;
     public bool IsCaptureDeviceMuted => _isCaptureDeviceMuted;
     public bool IsAudioSourceInCurrentScene => _isAudioSourceInCurrentScene;
+    public bool AudioMeteringEnabled
+    {
+        get
+        {
+            lock (_lock) return _audioMeteringEnabled;
+        }
+    }
     public int SkippedFramesPeriodSeconds
     {
         get
@@ -179,6 +187,62 @@ public sealed class ObsMonitor : IObsMonitor
                 {
                 }
             });
+        }
+    }
+
+    internal static int GetEventSubscriptions(bool audioMeteringEnabled)
+    {
+        // General (1) | Scenes (4) | Inputs (8) | Outputs (64) | [InputVolumeMeters (65536)]
+        return audioMeteringEnabled
+            ? (1 | 4 | 8 | 64 | 65536)
+            : (1 | 4 | 8 | 64);
+    }
+
+    public void SetAudioMeteringEnabled(bool enabled)
+    {
+        bool changed = false;
+        bool isConnected;
+        bool sceneFlagCleared = false;
+        lock (_lock)
+        {
+            if (_audioMeteringEnabled != enabled)
+            {
+                _audioMeteringEnabled = enabled;
+                changed = true;
+            }
+            isConnected = _isConnected;
+            if (!enabled && !_isAudioSourceInCurrentScene)
+            {
+                _isAudioSourceInCurrentScene = true;
+                sceneFlagCleared = true;
+            }
+        }
+
+        if (sceneFlagCleared)
+        {
+            StateChanged?.Invoke();
+        }
+
+        if (!changed) return;
+
+        AppLogger.Info($"[ObsMonitor] Audio metering {(enabled ? "enabled" : "disabled")} (subscriptions={GetEventSubscriptions(enabled)}).");
+
+        if (isConnected)
+        {
+            var reidentifyMsg = new Dictionary<string, object>
+            {
+                ["op"] = 3,
+                ["d"] = new Dictionary<string, object>
+                {
+                    ["eventSubscriptions"] = GetEventSubscriptions(enabled)
+                }
+            };
+            _ = SendRawAsync(JsonSerializer.Serialize(reidentifyMsg));
+
+            if (enabled)
+            {
+                _ = CheckAudioSourceScenePresenceAsync();
+            }
         }
     }
 
@@ -556,11 +620,14 @@ public sealed class ObsMonitor : IObsMonitor
             }
         }
 
-        AppLogger.Debug($"[ObsMonitor] Received Hello from OBS. Authentication required: {authResponse != null}. Sending Identify...");
+        bool meteringEnabled;
+        lock (_lock)
+        {
+            meteringEnabled = _audioMeteringEnabled;
+        }
+        int eventSubscriptions = GetEventSubscriptions(meteringEnabled);
 
-        // EventSubscriptions:
-        // General (1) | Scenes (4) | Inputs (8) | Outputs (64) | InputVolumeMeters (65536) = 65613
-        int eventSubscriptions = 1 | 4 | 8 | 64 | 65536;
+        AppLogger.Debug($"[ObsMonitor] Received Hello from OBS. Authentication required: {authResponse != null}. Sending Identify (subscriptions={eventSubscriptions})...");
 
         var identifyData = new Dictionary<string, object>
         {
@@ -585,9 +652,17 @@ public sealed class ObsMonitor : IObsMonitor
 
     private async void HandleIdentified()
     {
+        bool wasConnected;
         lock (_lock)
         {
+            wasConnected = _isConnected;
             _isConnected = true;
+        }
+
+        if (wasConnected)
+        {
+            AppLogger.Debug("[ObsMonitor] OBS WebSocket Reidentify acknowledged.");
+            return;
         }
 
         AppLogger.Info($"[ObsMonitor] Successfully identified and connected to OBS WebSocket.");
@@ -700,15 +775,16 @@ public sealed class ObsMonitor : IObsMonitor
 
     private void HandleVolumeMeters(JsonElement eventData)
     {
-        if (!eventData.TryGetProperty("inputs", out var inputsArray)) return;
-
         string? targetDevice;
+        bool meteringEnabled;
         lock (_lock)
         {
+            meteringEnabled = _audioMeteringEnabled;
             targetDevice = _audioDeviceName;
         }
 
-        if (string.IsNullOrEmpty(targetDevice)) return;
+        if (!meteringEnabled || string.IsNullOrEmpty(targetDevice)) return;
+        if (!eventData.TryGetProperty("inputs", out var inputsArray)) return;
 
         bool found = false;
         foreach (var input in inputsArray.EnumerateArray())
@@ -1028,15 +1104,17 @@ public sealed class ObsMonitor : IObsMonitor
     {
         string? targetAudioDevice;
         bool isConnected;
+        bool meteringEnabled;
         string? programScene;
         lock (_lock)
         {
             targetAudioDevice = _audioDeviceName;
             isConnected = _isConnected;
+            meteringEnabled = _audioMeteringEnabled;
             programScene = _currentProgramSceneName;
         }
 
-        if (!isConnected || string.IsNullOrEmpty(targetAudioDevice))
+        if (!meteringEnabled || !isConnected || string.IsNullOrEmpty(targetAudioDevice))
         {
             if (!_isAudioSourceInCurrentScene)
             {

@@ -29,6 +29,7 @@ public sealed class ServerSettings
     public int SkippedFramesThreshold { get; set; } = ObsSettingsConstants.DefaultSkippedFramesThreshold;
     public int SkippedFramesPeriodSeconds { get; set; } = ObsSettingsConstants.DefaultSkippedFramesPeriodSeconds;
     public string? ObsAudioDevice { get; set; }
+    public bool AudioIssueDetectionEnabled { get; set; } = true;
     public double AudioMatchToleranceDb { get; set; } = 20;
     public bool SimpleAudioIssueDetection { get; set; }
     public double AudioLagWindowSeconds { get; set; } = 1.0;
@@ -70,7 +71,7 @@ public sealed class ServerSettings
                     settings.AudioLagWindowSeconds = Math.Clamp(settings.AudioLagWindowSeconds, 0.0, 3.0);
                     if (settings.DebugLogging) AppLogger.IsDebugEnabled = true;
                     AppLogger.Info($"[ServerSettings] Loaded server settings from '{path}'.");
-                    AppLogger.Debug($"[ServerSettings] Port={settings.Port}, Mic='{settings.MicrophoneName}', ObsIp={settings.ObsIp}:{settings.ObsPort}, DebugLogging={settings.DebugLogging}, RunOnStartup={settings.RunOnStartup}, SkippedFrames={settings.SkippedFramesThreshold}, SkippedFramesPeriod={settings.SkippedFramesPeriodSeconds}s, AudioMatchToleranceDb={settings.AudioMatchToleranceDb}, SimpleAudioIssueDetection={settings.SimpleAudioIssueDetection}, AudioLagWindowSeconds={settings.AudioLagWindowSeconds}s, WindowPos=({settings.SettingsWindowX},{settings.SettingsWindowY})");
+                    AppLogger.Debug($"[ServerSettings] Port={settings.Port}, Mic='{settings.MicrophoneName}', ObsIp={settings.ObsIp}:{settings.ObsPort}, DebugLogging={settings.DebugLogging}, RunOnStartup={settings.RunOnStartup}, SkippedFrames={settings.SkippedFramesThreshold}, SkippedFramesPeriod={settings.SkippedFramesPeriodSeconds}s, AudioIssueDetectionEnabled={settings.AudioIssueDetectionEnabled}, AudioMatchToleranceDb={settings.AudioMatchToleranceDb}, SimpleAudioIssueDetection={settings.SimpleAudioIssueDetection}, AudioLagWindowSeconds={settings.AudioLagWindowSeconds}s, WindowPos=({settings.SettingsWindowX},{settings.SettingsWindowY})");
                     return settings;
                 }
             }
@@ -106,7 +107,7 @@ public sealed class ServerSettings
             var json = JsonSerializer.Serialize(this, ServerSettingsJsonContext.Default.ServerSettings);
             File.WriteAllText(path, json);
             AppLogger.Info($"[ServerSettings] Saved server settings to '{path}'.");
-            AppLogger.Debug($"[ServerSettings] Port={Port}, Mic='{MicrophoneName}', ObsIp={ObsIp}:{ObsPort}, DebugLogging={DebugLogging}, RunOnStartup={RunOnStartup}, SkippedFrames={SkippedFramesThreshold}, SkippedFramesPeriod={SkippedFramesPeriodSeconds}s, AudioMatchToleranceDb={AudioMatchToleranceDb}, SimpleAudioIssueDetection={SimpleAudioIssueDetection}, AudioLagWindowSeconds={AudioLagWindowSeconds}s, WindowPos=({SettingsWindowX},{SettingsWindowY})");
+            AppLogger.Debug($"[ServerSettings] Port={Port}, Mic='{MicrophoneName}', ObsIp={ObsIp}:{ObsPort}, DebugLogging={DebugLogging}, RunOnStartup={RunOnStartup}, SkippedFrames={SkippedFramesThreshold}, SkippedFramesPeriod={SkippedFramesPeriodSeconds}s, AudioIssueDetectionEnabled={AudioIssueDetectionEnabled}, AudioMatchToleranceDb={AudioMatchToleranceDb}, SimpleAudioIssueDetection={SimpleAudioIssueDetection}, AudioLagWindowSeconds={AudioLagWindowSeconds}s, WindowPos=({SettingsWindowX},{SettingsWindowY})");
         }
         catch (Exception ex)
         {

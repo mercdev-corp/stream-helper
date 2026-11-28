@@ -743,9 +743,9 @@ public sealed class ClientOverlayAndSettingsTests
             Assert.IsGreaterThanOrEqualTo(form.VersionLabel.Location.X, 120);
             Assert.IsLessThanOrEqualTo(form.VersionLabel.Right, 300);
 
-            // In Single PC mode, buttons and version label are at Y=909
+            // In Single PC mode, buttons and version label are at Y=937
             form.ModeComboBox.SelectedIndex = 1;
-            Assert.AreEqual(909, form.VersionLabel.Location.Y);
+            Assert.AreEqual(937, form.VersionLabel.Location.Y);
             Assert.AreEqual(form.CloseButton.Location.Y, form.VersionLabel.Location.Y);
         }
         finally
@@ -769,7 +769,7 @@ public sealed class ClientOverlayAndSettingsTests
             _ = form.Handle;
 
             int dualPcHeight = form.ClientSize.Height;
-            Assert.IsTrue(dualPcHeight < 954, $"Dual PC mode height ({dualPcHeight}) should be smaller than Single PC height (954)");
+            Assert.IsTrue(dualPcHeight < 982, $"Dual PC mode height ({dualPcHeight}) should be smaller than Single PC height (982)");
 
             // Check that gap between timeout control and opacity control is small (~20px), avoiding empty whitespace
             int gapDualPc = form.OpacityLabel.Top - form.TimeoutNumeric.Bottom;
@@ -778,7 +778,7 @@ public sealed class ClientOverlayAndSettingsTests
             // Switch to Single PC
             form.ModeComboBox.SelectedIndex = 1;
             int singlePcHeight = form.ClientSize.Height;
-            Assert.AreEqual(954, singlePcHeight, "Single PC mode height should be 954");
+            Assert.AreEqual(982, singlePcHeight, "Single PC mode height should be 982");
             int gapSinglePc = form.OpacityLabel.Top - form.TimeoutNumeric.Bottom;
             Assert.IsTrue(gapSinglePc >= 10 && gapSinglePc <= 35, $"Single PC gap ({gapSinglePc}px) should be around 20px");
 
@@ -865,6 +865,7 @@ public sealed class ClientOverlayAndSettingsTests
             _ = form.Handle;
 
             var obsCbo = form.ObsAudioComboBox;
+            var enableChk = form.EnableAudioDetectionCheckBox;
             var simpleChk = form.SimpleAudioIssueDetectionCheckBox;
             var lagBar = form.AudioLagWindowTrackBar;
             var lagLbl = form.AudioLagWindowValueLabel;
@@ -872,6 +873,7 @@ public sealed class ClientOverlayAndSettingsTests
             var toleranceLbl = form.AudioMatchToleranceValueLabel;
 
             Assert.IsNotNull(obsCbo);
+            Assert.IsNotNull(enableChk);
             Assert.IsNotNull(simpleChk);
             Assert.IsNotNull(lagBar);
             Assert.IsNotNull(lagLbl);
@@ -886,8 +888,9 @@ public sealed class ClientOverlayAndSettingsTests
             Assert.AreEqual(20, obsCbo.Left);
             Assert.AreEqual(380, obsCbo.Width);
 
-            // Switch and sliders below OBS audio dropdown: lag slider -> switch -> tolerance slider
-            Assert.IsTrue(lagLbl.Top >= obsCbo.Bottom, $"Lag window label (top={lagLbl.Top}) should be below OBS audio combo (bottom={obsCbo.Bottom})");
+            // Enable checkbox, lag slider, switch, tolerance slider below OBS audio dropdown
+            Assert.IsTrue(enableChk.Top >= obsCbo.Bottom, $"Enable checkbox (top={enableChk.Top}) should be below OBS audio combo (bottom={obsCbo.Bottom})");
+            Assert.IsTrue(lagLbl.Top >= enableChk.Bottom, $"Lag window label (top={lagLbl.Top}) should be below Enable checkbox (bottom={enableChk.Bottom})");
             Assert.IsTrue(lagBar.Top >= lagLbl.Bottom, $"Lag window trackbar (top={lagBar.Top}) should be below Lag window label (bottom={lagLbl.Bottom})");
             Assert.IsTrue(simpleChk.Top >= lagBar.Bottom, $"Simple checkbox (top={simpleChk.Top}) should be below Lag window trackbar (bottom={lagBar.Bottom})");
             Assert.IsTrue(toleranceLbl.Top >= simpleChk.Bottom, $"Tolerance label (top={toleranceLbl.Top}) should be below Simple checkbox (bottom={simpleChk.Bottom})");
@@ -895,6 +898,7 @@ public sealed class ClientOverlayAndSettingsTests
 
             // 20px right margin within form
             Assert.IsTrue(obsCbo.Right <= form.ClientSize.Width - 20, $"OBS audio combo right ({obsCbo.Right}) exceeds margin ({form.ClientSize.Width - 20})");
+            Assert.IsTrue(enableChk.Right <= form.ClientSize.Width - 20, $"Enable checkbox right ({enableChk.Right}) exceeds margin ({form.ClientSize.Width - 20})");
             Assert.IsTrue(simpleChk.Right <= form.ClientSize.Width - 20, $"Simple checkbox right ({simpleChk.Right}) exceeds margin ({form.ClientSize.Width - 20})");
             Assert.IsTrue(lagBar.Right <= form.ClientSize.Width - 20, $"Lag bar right ({lagBar.Right}) exceeds margin ({form.ClientSize.Width - 20})");
             Assert.IsTrue(lagLbl.Right <= form.ClientSize.Width - 20, $"Lag label right ({lagLbl.Right}) exceeds margin ({form.ClientSize.Width - 20})");
@@ -902,6 +906,7 @@ public sealed class ClientOverlayAndSettingsTests
             Assert.IsTrue(toleranceLbl.Right <= form.ClientSize.Width - 20, $"Tolerance label right ({toleranceLbl.Right}) exceeds margin ({form.ClientSize.Width - 20})");
 
             // Initial state from settings
+            Assert.IsTrue(enableChk.Checked);
             Assert.IsFalse(simpleChk.Checked);
             Assert.IsTrue(toleranceBar.Enabled);
             Assert.AreEqual(18, toleranceBar.Value);
@@ -1169,7 +1174,7 @@ public sealed class ClientOverlayAndSettingsTests
             Assert.IsFalse(form.MicrophoneComboBox.Visible);
             Assert.AreEqual("Retry timeout (seconds):", form.TimeoutLabel.Text);
             int dualPcInitialHeight = form.ClientSize.Height;
-            Assert.IsTrue(dualPcInitialHeight < 954, "Dual PC mode height should be smaller than 954");
+            Assert.IsTrue(dualPcInitialHeight < 982, "Dual PC mode height should be smaller than 982");
 
             // Transition to Single PC mode via ComboBox
             form.ModeComboBox.SelectedIndex = 1;
@@ -1180,9 +1185,9 @@ public sealed class ClientOverlayAndSettingsTests
             Assert.IsFalse(form.PortTextBox.Visible);
             Assert.IsTrue(form.MicrophoneComboBox.Visible);
             Assert.AreEqual("Microphone reconnect check (seconds):", form.TimeoutLabel.Text);
-            Assert.AreEqual(new Point(20, 549), form.TimeoutLabel.Location);
-            Assert.AreEqual(new Point(20, 571), form.TimeoutNumeric.Location);
-            Assert.AreEqual(954, form.ClientSize.Height, "Single PC mode height should be 954");
+            Assert.AreEqual(new Point(20, 577), form.TimeoutLabel.Location);
+            Assert.AreEqual(new Point(20, 599), form.TimeoutNumeric.Location);
+            Assert.AreEqual(982, form.ClientSize.Height, "Single PC mode height should be 982");
 
             // Transition back to Dual PC mode
             form.ModeComboBox.SelectedIndex = 0;
@@ -2018,8 +2023,9 @@ public sealed class ClientOverlayAndSettingsTests
         public bool IsReconnecting => false;
         public bool HasNetworkIssue => false;
         public bool HasRenderIssue => false;
-        public bool IsCaptureDeviceDisconnected => false;
-        public bool IsCaptureDeviceMuted => false;
+        public bool IsCaptureDeviceDisconnected { get; set; }
+        public bool IsCaptureDeviceMuted { get; set; }
+        public bool AudioMeteringEnabled { get; private set; } = true;
         public ObsConnectionState ConnectionState => ObsConnectionState.Connected;
 
 #pragma warning disable CS0067
@@ -2042,6 +2048,7 @@ public sealed class ClientOverlayAndSettingsTests
         public void ConnectAsync(string host, int port, string? password) { }
         public void DisconnectAsync() { }
         public void SetAudioInputName(string? name) { }
+        public void SetAudioMeteringEnabled(bool enabled) => AudioMeteringEnabled = enabled;
         public void SetSkippedFramesThreshold(int threshold) { }
         public void SetSkippedFramesPeriod(int seconds) => SkippedFramesPeriodSeconds = seconds;
         public void TriggerStatusUpdated() => StatusUpdated?.Invoke();
@@ -2210,6 +2217,206 @@ public sealed class ClientOverlayAndSettingsTests
             using var reopenedForm = new ClientSettingsForm(postMove, listener, audio, overlay);
             Assert.AreEqual(FormStartPosition.Manual, reopenedForm.StartPosition);
             Assert.AreEqual(new Point(340, 260), reopenedForm.Location);
+        }
+        finally
+        {
+            if (Directory.Exists(tempFolder)) Directory.Delete(tempFolder, true);
+        }
+    }
+
+    [TestMethod]
+    public void ClientSettings_AudioIssueDetectionEnabled_DefaultsToTrueAndSurvivesLegacyJson()
+    {
+        var tempFolder = TestDirectory.Create("ClientAudioDetectionEnabledLegacy");
+        try
+        {
+            var def = new ClientSettings();
+            Assert.IsTrue(def.AudioIssueDetectionEnabled);
+
+            var filePath = ClientSettings.GetFilePath(tempFolder);
+            Directory.CreateDirectory(tempFolder);
+            File.WriteAllText(filePath, "{\"Mode\":\"SinglePc\",\"Port\":19205}");
+
+            var legacyLoaded = ClientSettings.Load(tempFolder);
+            Assert.IsTrue(legacyLoaded.AudioIssueDetectionEnabled, "Legacy JSON omitting AudioIssueDetectionEnabled must default to true");
+
+            legacyLoaded.AudioIssueDetectionEnabled = false;
+            legacyLoaded.Save(tempFolder);
+
+            var roundtrip = ClientSettings.Load(tempFolder);
+            Assert.IsFalse(roundtrip.AudioIssueDetectionEnabled);
+        }
+        finally
+        {
+            if (Directory.Exists(tempFolder)) Directory.Delete(tempFolder, true);
+        }
+    }
+
+    [TestMethod]
+    public void ClientSettingsForm_SinglePcDisableDetection_DisablesGameAudioOnlyInSinglePcMode_EnabledInDualPcMode()
+    {
+        var tempFolder = TestDirectory.Create("ClientFormDisableSinglePc");
+        try
+        {
+            var settings = new ClientSettings
+            {
+                SettingsDirectory = tempFolder,
+                Mode = ClientMode.SinglePc,
+                AudioIssueDetectionEnabled = true,
+                GameAudioMonitoringEnabled = true,
+                GameAudioOutputDeviceId = "out-1",
+                GameAudioOutputDeviceName = "Speakers",
+                AudioMatchToleranceDb = 16.0,
+                AudioLagWindowSeconds = 1.4
+            };
+            settings.Save(tempFolder);
+
+            var mockAudio = new MockAudioMonitor
+            {
+                ActiveDevices = new List<AudioDeviceInfo> { new("out-1", "Speakers", true) }
+            };
+            using var listener = new UdpListener(14130);
+            using var assetMgr = new OverlayAssetManager(tempFolder);
+            using var overlay = new OverlayForm(settings, assetMgr);
+
+            bool? callbackEnabled = null;
+            using var form = new ClientSettingsForm(
+                settings,
+                listener,
+                mockAudio,
+                overlay,
+                onAudioDetectionEnabledChanged: e => callbackEnabled = e);
+            _ = form.Handle;
+
+            Assert.IsTrue(form.EnableAudioDetectionCheckBox.Checked);
+            Assert.IsTrue(form.GameAudioCheckBox.Enabled);
+            Assert.IsTrue(form.GameAudioOutputComboBox.Enabled);
+            Assert.IsTrue(form.ObsAudioComboBox.Enabled);
+
+            // Uncheck in Single PC mode -> disables detection controls AND Game Audio controls, keeps ObsAudioComboBox enabled and values saved
+            form.EnableAudioDetectionCheckBox.Checked = false;
+
+            Assert.IsFalse(settings.AudioIssueDetectionEnabled);
+            Assert.IsFalse(callbackEnabled!.Value);
+            Assert.IsTrue(form.ObsAudioComboBox.Enabled, "OBS audio source dropdown must stay enabled");
+            Assert.IsFalse(form.AudioLagWindowTrackBar.Enabled);
+            Assert.IsFalse(form.SimpleAudioIssueDetectionCheckBox.Enabled);
+            Assert.IsFalse(form.AudioMatchToleranceTrackBar.Enabled);
+            Assert.IsFalse(form.GameAudioCheckBox.Enabled);
+            Assert.IsFalse(form.GameAudioOutputComboBox.Enabled);
+            Assert.IsTrue(settings.GameAudioMonitoringEnabled, "Saved GameAudioMonitoringEnabled must be preserved");
+            Assert.AreEqual("out-1", settings.GameAudioOutputDeviceId);
+            Assert.IsFalse(ClientSettings.Load(tempFolder).AudioIssueDetectionEnabled);
+
+            // Switch to Dual PC mode -> Game Audio controls must become enabled again for Dual-PC telemetry
+            form.ModeComboBox.SelectedIndex = 0;
+            Assert.AreEqual(ClientMode.DualPc, settings.Mode);
+            Assert.IsTrue(form.GameAudioCheckBox.Enabled, "Game Audio checkbox must be enabled in Dual PC mode");
+            Assert.IsTrue(form.GameAudioOutputComboBox.Enabled, "Game Audio output dropdown must be enabled in Dual PC mode");
+
+            // Switch back to Single PC mode -> Game Audio controls disabled again while detection is false
+            form.ModeComboBox.SelectedIndex = 1;
+            Assert.IsFalse(form.GameAudioCheckBox.Enabled);
+            Assert.IsFalse(form.GameAudioOutputComboBox.Enabled);
+
+            // Re-enable audio issue detection -> restores Single PC controls and Game Audio controls
+            form.EnableAudioDetectionCheckBox.Checked = true;
+            Assert.IsTrue(settings.AudioIssueDetectionEnabled);
+            Assert.IsTrue(callbackEnabled.Value);
+            Assert.IsTrue(form.AudioLagWindowTrackBar.Enabled);
+            Assert.IsTrue(form.SimpleAudioIssueDetectionCheckBox.Enabled);
+            Assert.IsTrue(form.AudioMatchToleranceTrackBar.Enabled);
+            Assert.IsTrue(form.GameAudioCheckBox.Enabled);
+            Assert.IsTrue(form.GameAudioOutputComboBox.Enabled);
+        }
+        finally
+        {
+            if (Directory.Exists(tempFolder)) Directory.Delete(tempFolder, true);
+        }
+    }
+
+    [TestMethod]
+    public void ClientTrayApplicationContext_SinglePc_AudioIssueDetectionDisabled_SuppressesAudioAlertsAndStopsLoopback_DualPcUnaffected()
+    {
+        var tempFolder = TestDirectory.Create("ClientSinglePcDisableContext");
+        try
+        {
+            var settings = new ClientSettings
+            {
+                SettingsDirectory = tempFolder,
+                Mode = ClientMode.SinglePc,
+                IsPaused = false,
+                ObsIp = "127.0.0.1",
+                ObsAudioDevice = "Game Audio",
+                AudioIssueDetectionEnabled = false,
+                GameAudioMonitoringEnabled = true,
+                GameAudioOutputDeviceId = null // would normally trigger GameAudioNotSelected
+            };
+
+            using var listener = new UdpListener(14131);
+            var mockAudio = new MockAudioMonitor();
+            using var assetMgr = new OverlayAssetManager(tempFolder);
+            using var overlay = new OverlayForm(settings, assetMgr);
+            var mockObs = new MockObsMonitor
+            {
+                Inputs = new List<string> { "Game Audio" },
+                IsCaptureDeviceDisconnected = false,
+                IsCaptureDeviceMuted = false
+            };
+            var silenceDetector = new ConditionalSilenceDetector(consecutiveReadingsRequired: 1);
+            var correlationEngine = new AudioCorrelationEngine(silenceDetector: silenceDetector, lagWindowSeconds: 0.0);
+
+            using var context = new ClientTrayApplicationContext(
+                settings,
+                listener,
+                mockAudio,
+                assetMgr,
+                overlay,
+                mockObs,
+                correlationEngine);
+
+            // Startup with AudioIssueDetectionEnabled = false in Single-PC:
+            Assert.IsFalse(mockObs.AudioMeteringEnabled);
+            Assert.IsFalse(correlationEngine.IsEnabled);
+            Assert.IsFalse(context.TelemetrySender.IsRunning, "WASAPI loopback sender must not run when disabled in Single-PC");
+            Assert.IsFalse((context.LastAlerts & AlertFlags.GameAudioNotSelected) != 0, "GameAudioNotSelected must be suppressed");
+            Assert.IsFalse((context.LastAlerts & AlertFlags.GameAudioNotFound) != 0, "GameAudioNotFound must be suppressed");
+            Assert.IsFalse((context.LastAlerts & AlertFlags.ObsSoundCaptureIssue) != 0, "ObsSoundCaptureIssue must be suppressed");
+
+            // OBS device muted / disconnected alerts must remain active
+            mockObs.IsCaptureDeviceMuted = true;
+            mockObs.TriggerStatusUpdated();
+            Assert.IsTrue((context.LastAlerts & AlertFlags.ObsCaptureDeviceMuted) != 0);
+
+            mockObs.IsCaptureDeviceMuted = false;
+            mockObs.IsCaptureDeviceDisconnected = true;
+            mockObs.TriggerStatusUpdated();
+            Assert.IsTrue((context.LastAlerts & AlertFlags.ObsCaptureDeviceDisconnected) != 0);
+
+            mockObs.IsCaptureDeviceDisconnected = false;
+            mockObs.TriggerStatusUpdated();
+
+            // Live re-enable in Single-PC -> OBS metering & engine enabled, GameAudioNotSelected surfaces since no render devices exist
+            context.SetAudioIssueDetectionEnabled(true);
+            Assert.IsTrue(mockObs.AudioMeteringEnabled);
+            Assert.IsTrue(correlationEngine.IsEnabled);
+            Assert.IsTrue((context.LastAlerts & AlertFlags.GameAudioNotSelected) != 0);
+
+            correlationEngine.ProcessClientReading(-20.0);
+            mockObs.TriggerStatusUpdated();
+            Assert.IsTrue((context.LastAlerts & AlertFlags.ObsSoundCaptureIssue) != 0);
+
+            // Live disable again -> clears sound issue and GameAudioNotSelected immediately
+            context.SetAudioIssueDetectionEnabled(false);
+            Assert.IsFalse(mockObs.AudioMeteringEnabled);
+            Assert.IsFalse(correlationEngine.IsEnabled);
+            Assert.IsFalse((context.LastAlerts & AlertFlags.ObsSoundCaptureIssue) != 0);
+            Assert.IsFalse((context.LastAlerts & AlertFlags.GameAudioNotSelected) != 0);
+
+            // Switching to Dual-PC with AudioIssueDetectionEnabled = false must still evaluate GameAudioMonitoringEnabled normally
+            context.SwitchMode(ClientMode.DualPc);
+            Assert.AreEqual(ClientMode.DualPc, context.ActiveMode);
+            Assert.IsTrue((context.LastAlerts & AlertFlags.GameAudioNotSelected) != 0, "Dual-PC mode must remain unaffected by Single-PC AudioIssueDetectionEnabled=false");
         }
         finally
         {
