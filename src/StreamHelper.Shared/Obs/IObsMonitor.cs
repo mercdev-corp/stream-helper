@@ -24,6 +24,7 @@ public interface IObsMonitor : IDisposable
     bool IsCaptureDeviceDisconnected { get; }
     bool IsCaptureDeviceMuted { get; }
     bool IsAudioSourceInCurrentScene => true;
+    bool AudioMeteringEnabled => true;
     int SkippedFramesPeriodSeconds => ObsSettingsConstants.DefaultSkippedFramesPeriodSeconds;
     IReadOnlyList<string> AvailableAudioInputs { get; }
 
@@ -69,6 +70,7 @@ public interface IObsMonitor : IDisposable
     void ConnectAsync(string host, int port, string? password);
     void DisconnectAsync();
     void SetAudioInputName(string? name);
+    void SetAudioMeteringEnabled(bool enabled) { }
     void SetSkippedFramesThreshold(int threshold);
     void SetSkippedFramesPeriod(int seconds) { }
 }

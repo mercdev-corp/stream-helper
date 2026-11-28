@@ -25,6 +25,7 @@ public sealed class ServerSettingsForm : Form
     private readonly Action<double, bool>? _onAudioDetectionConfigChanged;
     private readonly Action<double, bool, double>? _onAudioDetectionConfigChangedWithLag;
     private readonly Action<int>? _onSkippedFramesPeriodChanged;
+    private readonly Action<bool>? _onAudioDetectionEnabledChanged;
 
     private CheckBox _chkStartup = null!;
     private CheckBox _chkDebugLogging = null!;
@@ -38,6 +39,7 @@ public sealed class ServerSettingsForm : Form
     private Label _lblSkippedPeriod = null!;
     private NumericUpDown _numSkippedPeriod = null!;
     private ComboBox _cboObsAudio = null!;
+    private CheckBox _chkEnableAudioDetection = null!;
     private CheckBox _chkSimpleAudioDetection = null!;
     private Label _lblAudioLagWindow = null!;
     private Label _lblAudioLagWindowVal = null!;
@@ -60,6 +62,7 @@ public sealed class ServerSettingsForm : Form
     internal Label VersionLabel => _lblVersion;
     internal ComboBox MicrophoneComboBox => _cboMicrophone;
     internal ComboBox ObsAudioComboBox => _cboObsAudio;
+    internal CheckBox EnableAudioDetectionCheckBox => _chkEnableAudioDetection;
     internal CheckBox SimpleAudioIssueDetectionCheckBox => _chkSimpleAudioDetection;
     internal TrackBar AudioLagWindowTrackBar => _trkAudioLagWindow;
     internal Label AudioLagWindowValueLabel => _lblAudioLagWindowVal;
@@ -87,7 +90,8 @@ public sealed class ServerSettingsForm : Form
         Action<int>? onSkippedFramesThresholdChanged = null,
         Action<double, bool>? onAudioDetectionConfigChanged = null,
         Action<int>? onSkippedFramesPeriodChanged = null,
-        Action<double, bool, double>? onAudioDetectionConfigChangedWithLag = null)
+        Action<double, bool, double>? onAudioDetectionConfigChangedWithLag = null,
+        Action<bool>? onAudioDetectionEnabledChanged = null)
     {
         _settings = settings;
         _audioMonitor = audioMonitor ?? new WindowsAudioMonitor();
@@ -101,6 +105,7 @@ public sealed class ServerSettingsForm : Form
         _onAudioDetectionConfigChanged = onAudioDetectionConfigChanged;
         _onAudioDetectionConfigChangedWithLag = onAudioDetectionConfigChangedWithLag;
         _onSkippedFramesPeriodChanged = onSkippedFramesPeriodChanged;
+        _onAudioDetectionEnabledChanged = onAudioDetectionEnabledChanged;
 
         InitializeComponent();
         WindowPositionHelper.RestorePosition(this, _settings.SettingsWindowX, _settings.SettingsWindowY);
@@ -170,7 +175,7 @@ public sealed class ServerSettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(420, 635);
+        ClientSize = new Size(420, 663);
         ShowInTaskbar = true;
 
         _toolTip = new ToolTip();
@@ -324,23 +329,30 @@ public sealed class ServerSettingsForm : Form
         _cboObsAudio.DrawItem += CboObsAudio_DrawItem;
         _cboObsAudio.SelectedIndexChanged += CboObsAudio_SelectedIndexChanged;
 
+        _chkEnableAudioDetection = new CheckBox
+        {
+            Text = "Enable audio issue detection",
+            Location = new Point(20, 345),
+            AutoSize = true
+        };
+
         _lblAudioLagWindow = new Label
         {
             Text = "Audio lag compensation window:",
-            Location = new Point(20, 345),
+            Location = new Point(20, 373),
             AutoSize = true
         };
 
         _lblAudioLagWindowVal = new Label
         {
-            Location = new Point(260, 345),
+            Location = new Point(260, 373),
             AutoSize = true,
             Text = $"{_settings.AudioLagWindowSeconds:F1} s"
         };
 
         _trkAudioLagWindow = new TrackBar
         {
-            Location = new Point(20, 368),
+            Location = new Point(20, 396),
             Width = 380,
             Minimum = 0,
             Maximum = 30,
@@ -351,27 +363,27 @@ public sealed class ServerSettingsForm : Form
         _chkSimpleAudioDetection = new CheckBox
         {
             Text = "Simple audio issue detection",
-            Location = new Point(20, 418),
+            Location = new Point(20, 446),
             AutoSize = true
         };
 
         var lblAudioTolerance = new Label
         {
             Text = "Audio match tolerance:",
-            Location = new Point(20, 445),
+            Location = new Point(20, 473),
             AutoSize = true
         };
 
         _lblAudioMatchToleranceValue = new Label
         {
-            Location = new Point(220, 445),
+            Location = new Point(220, 473),
             Width = 60,
             Text = $"{_settings.AudioMatchToleranceDb} dB"
         };
 
         _trkAudioMatchTolerance = new TrackBar
         {
-            Location = new Point(20, 470),
+            Location = new Point(20, 498),
             Width = 380,
             Minimum = 0,
             Maximum = 40,
@@ -383,12 +395,12 @@ public sealed class ServerSettingsForm : Form
         var lblPort = new Label
         {
             Text = "Broadcast Port:",
-            Location = new Point(20, 520),
+            Location = new Point(20, 548),
             AutoSize = true
         };
         _txtPort = new TextBox
         {
-            Location = new Point(20, 543),
+            Location = new Point(20, 571),
             Width = 100,
             Text = _settings.Port.ToString()
         };
@@ -397,12 +409,12 @@ public sealed class ServerSettingsForm : Form
         var lblTimeout = new Label
         {
             Text = "Retry timeout (seconds):",
-            Location = new Point(140, 520),
+            Location = new Point(140, 548),
             AutoSize = true
         };
         _numTimeout = new NumericUpDown
         {
-            Location = new Point(140, 543),
+            Location = new Point(140, 571),
             Width = 100,
             Minimum = 1,
             Maximum = 300,
@@ -413,7 +425,7 @@ public sealed class ServerSettingsForm : Form
         _btnOpenLogs = new Button
         {
             Text = "View Logs...",
-            Location = new Point(20, 585),
+            Location = new Point(20, 613),
             Width = 100,
             Height = 30
         };
@@ -422,7 +434,7 @@ public sealed class ServerSettingsForm : Form
         _btnClose = new Button
         {
             Text = "Close",
-            Location = new Point(320, 585),
+            Location = new Point(320, 613),
             Width = 80,
             Height = 30
         };
@@ -431,7 +443,7 @@ public sealed class ServerSettingsForm : Form
         _lblVersion = new Label
         {
             Text = AppVersion.DisplayVersion,
-            Location = new Point(120, 585),
+            Location = new Point(120, 613),
             Size = new Size(200, 30),
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = SystemColors.GrayText,
@@ -456,6 +468,7 @@ public sealed class ServerSettingsForm : Form
         Controls.Add(_numSkippedPeriod);
         Controls.Add(lblObsAudio);
         Controls.Add(_cboObsAudio);
+        Controls.Add(_chkEnableAudioDetection);
         Controls.Add(_chkSimpleAudioDetection);
         Controls.Add(_lblAudioLagWindow);
         Controls.Add(_lblAudioLagWindowVal);
@@ -490,14 +503,21 @@ public sealed class ServerSettingsForm : Form
             if (_audioDetectionController == null)
             {
                 _audioDetectionController = new AudioDetectionSettingsController(
+                    _chkEnableAudioDetection,
                     _chkSimpleAudioDetection,
                     _trkAudioMatchTolerance,
                     _lblAudioMatchToleranceValue,
                     _trkAudioLagWindow,
                     _lblAudioLagWindowVal,
+                    initialDetectionEnabled: _settings.AudioIssueDetectionEnabled,
                     initialSimpleMode: _settings.SimpleAudioIssueDetection,
                     initialToleranceDb: _settings.AudioMatchToleranceDb,
                     initialLagWindowSeconds: _settings.AudioLagWindowSeconds,
+                    saveDetectionEnabled: enabled =>
+                    {
+                        _settings.AudioIssueDetectionEnabled = enabled;
+                        _settings.Save();
+                    },
                     saveSimpleMode: simple =>
                     {
                         _settings.SimpleAudioIssueDetection = simple;
@@ -513,6 +533,10 @@ public sealed class ServerSettingsForm : Form
                         _settings.AudioLagWindowSeconds = lag;
                         _settings.Save();
                     },
+                    onDetectionEnabledChanged: enabled =>
+                    {
+                        _onAudioDetectionEnabledChanged?.Invoke(enabled);
+                    },
                     onChanged: (tol, simple) =>
                     {
                         _onAudioDetectionConfigChanged?.Invoke(tol, simple);
@@ -525,7 +549,7 @@ public sealed class ServerSettingsForm : Form
             }
             else
             {
-                _audioDetectionController.ApplyState(_settings.SimpleAudioIssueDetection, _settings.AudioMatchToleranceDb, _settings.AudioLagWindowSeconds);
+                _audioDetectionController.ApplyState(_settings.AudioIssueDetectionEnabled, _settings.SimpleAudioIssueDetection, _settings.AudioMatchToleranceDb, _settings.AudioLagWindowSeconds);
             }
 
             _micController.Populate(_settings.MicrophoneId, _settings.MicrophoneName);

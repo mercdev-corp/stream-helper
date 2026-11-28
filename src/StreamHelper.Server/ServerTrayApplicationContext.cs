@@ -59,8 +59,10 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
         _audioMonitor = audioMonitor ?? new WindowsAudioMonitor();
         _correlationEngine = correlationEngine ?? new AudioCorrelationEngine(retryTimeoutSeconds: _settings.RetryTimeout);
         _correlationEngine.Configure(_settings.AudioMatchToleranceDb, _settings.SimpleAudioIssueDetection, _settings.AudioLagWindowSeconds, _settings.RetryTimeout);
+        _correlationEngine.SetEnabled(_settings.AudioIssueDetectionEnabled);
         _obsMonitor = obsMonitor ?? new ObsMonitor();
         _obsMonitor.SetRetryTimeout(_settings.RetryTimeout);
+        _obsMonitor.SetAudioMeteringEnabled(_settings.AudioIssueDetectionEnabled);
         _telemetryReceiver = telemetryReceiver ?? new AudioTelemetryReceiver(_correlationEngine, _settings.Port);
         _trayCycler = new TrayAlertCycler(_syncContext);
 
@@ -146,7 +148,10 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
         {
             _audioMonitor.StartMonitoring(_settings.MicrophoneId, _settings.RetryTimeout);
             _broadcaster.Start();
-            _telemetryReceiver.Start();
+            if (_settings.AudioIssueDetectionEnabled)
+            {
+                _telemetryReceiver.Start();
+            }
             _trayCycler.Start();
 
             // Connect OBS if configured
@@ -168,6 +173,8 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
     internal ContextMenuStrip ContextMenu => _contextMenu;
     internal ToolStripMenuItem MenuDonate => _menuDonate;
     internal AlertFlags? LastAlerts => _lastAlerts;
+    internal AudioTelemetryReceiver TelemetryReceiver => _telemetryReceiver;
+    internal AudioCorrelationEngine CorrelationEngine => _correlationEngine;
 
     private void PostToUiThread(Action action)
     {
@@ -201,7 +208,8 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
 
         bool obsAudioDisconnected = _obsMonitor.IsAudioSourceMissing;
         bool obsAudioMuted = _obsMonitor.IsAudioSourceMuted;
-        bool isNotInActiveScene = !_obsMonitor.IsAudioSourceInCurrentScene;
+        bool detectionEnabled = _settings.AudioIssueDetectionEnabled;
+        bool isNotInActiveScene = detectionEnabled && !_obsMonitor.IsAudioSourceInCurrentScene;
 
         // Update correlation engine suppression states (OBS Device Disconnected -> Muted -> Not In Active Scene -> Correlation Sound Issue)
         _correlationEngine.UpdateSuppressionStates(obsAudioDisconnected, obsAudioMuted, isNotInActiveScene);
@@ -224,7 +232,7 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
 
             if (obsAudioDisconnected) alerts |= AlertFlags.ObsCaptureDeviceDisconnected;
             else if (obsAudioMuted) alerts |= AlertFlags.ObsCaptureDeviceMuted;
-            else if (!isNotInActiveScene && _correlationEngine.HasSoundIssue) alerts |= AlertFlags.ObsSoundCaptureIssue;
+            else if (detectionEnabled && !isNotInActiveScene && _correlationEngine.HasSoundIssue) alerts |= AlertFlags.ObsSoundCaptureIssue;
         }
 
         if (_lastAlerts != alerts)
@@ -264,11 +272,16 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
         else
         {
             _audioMonitor.StartMonitoring(_settings.MicrophoneId, _settings.RetryTimeout);
+            _obsMonitor.SetAudioMeteringEnabled(_settings.AudioIssueDetectionEnabled);
+            _correlationEngine.SetEnabled(_settings.AudioIssueDetectionEnabled);
             if (!string.IsNullOrEmpty(_settings.ObsIp))
             {
                 _obsMonitor.ConnectAsync(_settings.ObsIp, _settings.ObsPort, _settings.ObsPassword);
             }
-            _telemetryReceiver.Start();
+            if (_settings.AudioIssueDetectionEnabled)
+            {
+                _telemetryReceiver.Start();
+            }
             _trayCycler.Start();
             UpdateAllStates();
         }
@@ -292,7 +305,14 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
                 {
                     AppLogger.Info($"[Server] Port changed callback triggered: newPort={newPort}");
                     _broadcaster.Rebind(newPort);
-                    _telemetryReceiver.Rebind(newPort);
+                    if (_settings.AudioIssueDetectionEnabled && !_settings.IsPaused)
+                    {
+                        _telemetryReceiver.Rebind(newPort);
+                    }
+                    else
+                    {
+                        _telemetryReceiver.SetPort(newPort);
+                    }
                 },
                 onMicrophoneChanged: newMicId =>
                 {
@@ -349,7 +369,8 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
                     AppLogger.Info($"[Server] Skipped frames period changed callback triggered: {period}s");
                     _obsMonitor.SetSkippedFramesPeriod(period);
                     UpdateAllStates();
-                });
+                },
+                onAudioDetectionEnabledChanged: SetAudioIssueDetectionEnabled);
 
             _settingsForm.FormClosed += (_, _) =>
             {
@@ -365,6 +386,31 @@ public sealed class ServerTrayApplicationContext : ApplicationContext
             _settingsForm.BringToFront();
             _settingsForm.Activate();
         }
+    }
+
+    internal void SetAudioIssueDetectionEnabled(bool enabled)
+    {
+        PostToUiThread(() =>
+        {
+            AppLogger.Info($"[Server] Audio issue detection enabled changed: {enabled}");
+            _settings.AudioIssueDetectionEnabled = enabled;
+            _obsMonitor.SetAudioMeteringEnabled(enabled);
+            _correlationEngine.SetEnabled(enabled);
+
+            if (!_settings.IsPaused)
+            {
+                if (enabled)
+                {
+                    _telemetryReceiver.Start();
+                }
+                else
+                {
+                    _telemetryReceiver.Stop();
+                }
+            }
+
+            UpdateAllStates();
+        });
     }
 
     private void OnDonateClicked(object? sender, EventArgs e)

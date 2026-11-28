@@ -20,7 +20,7 @@ public sealed class ConditionalSilenceDetector
 
     public ConditionalSilenceDetector(
         double clientActiveThresholdDbfs = -60.0,
-        double obsSilenceThresholdDbfs = -60.0,
+        double obsSilenceThresholdDbfs = -65.0,
         int consecutiveReadingsRequired = 10) // 10 * 100ms = 1.0 second
     {
         _clientActiveThresholdDbfs = clientActiveThresholdDbfs;

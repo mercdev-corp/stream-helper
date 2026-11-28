@@ -10,13 +10,17 @@ public sealed class AudioCorrelationEngine : IDisposable
     private readonly PearsonCorrelationEngine _correlationEngine;
 
     private readonly List<(long TimestampMs, double RmsDbfs)> _obsMeterHistory = new();
+    private readonly Queue<(double ClientRmsDbfs, long SampleTimeMs)> _pendingSilenceReadings = new();
     private const int MaxHistoryRetentionMs = 20000;
+    private const int MaxPendingSilenceReadings = 100;
     private double? _clockOffsetMs;
     private DateTime _lastPacketTime = DateTime.MinValue;
 
     private double _latestObsRmsDbfs = -100.0;
     private DateTime _lastObsMeterTime = DateTime.MinValue;
+    private long _maxObsMeterTimestampMs = long.MinValue;
 
+    private bool _isEnabled = true;
     private bool _isObsDeviceDisconnected;
     private bool _isObsDeviceMuted;
     private bool _isNotInActiveScene;
@@ -27,8 +31,14 @@ public sealed class AudioCorrelationEngine : IDisposable
     private int _retryTimeoutSeconds = ProtocolConstants.DefaultRetryTimeoutSeconds;
     private DateTime? _lastAudioIssueTime;
     private readonly System.Threading.Timer _expirationTimer;
+    private readonly System.Threading.Timer _pendingFlushTimer;
 
     private bool _hasSoundIssue;
+
+    public bool IsEnabled
+    {
+        get { lock (_lock) return _isEnabled; }
+    }
 
     public bool HasSoundIssue
     {
@@ -96,6 +106,48 @@ public sealed class AudioCorrelationEngine : IDisposable
         _correlationEngine.SetLagWindow(_lagWindowSeconds);
         _retryTimeoutSeconds = Math.Clamp(retryTimeoutSeconds, 1, 300);
         _expirationTimer = new System.Threading.Timer(OnExpirationTimerFired, null, Timeout.Infinite, Timeout.Infinite);
+        _pendingFlushTimer = new System.Threading.Timer(OnPendingFlushTimerFired, null, Timeout.Infinite, Timeout.Infinite);
+    }
+
+    public void SetEnabled(bool enabled)
+    {
+        bool hadIssue = false;
+        bool changed = false;
+
+        lock (_lock)
+        {
+            if (_isEnabled == enabled) return;
+            _isEnabled = enabled;
+            changed = true;
+
+            if (!enabled)
+            {
+                hadIssue = _hasSoundIssue;
+                _latestObsRmsDbfs = -100.0;
+                _lastObsMeterTime = DateTime.MinValue;
+                _maxObsMeterTimestampMs = long.MinValue;
+                _obsMeterHistory.Clear();
+                _pendingSilenceReadings.Clear();
+                _clockOffsetMs = null;
+                _lastPacketTime = DateTime.MinValue;
+                _hasSoundIssue = false;
+                _lastAudioIssueTime = null;
+                DisarmExpirationTimerLocked();
+                DisarmPendingFlushTimerLocked();
+                _silenceDetector.Reset();
+                _correlationEngine.Reset();
+            }
+        }
+
+        if (changed)
+        {
+            AppLogger.Info($"[AudioCorrelation] Audio issue detection {(enabled ? "enabled" : "disabled")}.");
+        }
+
+        if (!enabled && hadIssue)
+        {
+            SoundIssueChanged?.Invoke(false);
+        }
     }
 
     public void SetRetryTimeout(int retryTimeoutSeconds)
@@ -175,10 +227,24 @@ public sealed class AudioCorrelationEngine : IDisposable
             {
                 _simpleDetection = simpleMode;
                 modeChanged = true;
+                _pendingSilenceReadings.Clear();
+                DisarmPendingFlushTimerLocked();
                 _silenceDetector.Reset();
                 _correlationEngine.Reset();
                 _lastAudioIssueTime = null;
                 DisarmExpirationTimerLocked();
+            }
+            else if (lagChanged && _isEnabled)
+            {
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                long horizonMs = Math.Max(nowMs, _maxObsMeterTimestampMs);
+                bool anyConfirmed = false;
+                FlushPendingSilenceReadingsLocked(horizonMs, forceFlushAll: !IsObsMeterFreshLocked() || _lagWindowSeconds <= 0.0, ref anyConfirmed);
+                if (anyConfirmed)
+                {
+                    _lastAudioIssueTime = DateTime.UtcNow;
+                }
+                UpdatePendingFlushTimerLocked(nowMs);
             }
         }
 
@@ -249,13 +315,21 @@ public sealed class AudioCorrelationEngine : IDisposable
         bool shouldEvaluate = false;
         lock (_lock)
         {
-            _latestObsRmsDbfs = rmsDbfs;
-            _lastObsMeterTime = timestamp;
+            if (!_isEnabled) return;
 
+            double effectiveObsDbfs = Math.Max(rmsDbfs, peakDbfs);
             long ms = new DateTimeOffset(timestamp.Kind == DateTimeKind.Utc ? timestamp : timestamp.ToUniversalTime()).ToUnixTimeMilliseconds();
-            _obsMeterHistory.Add((ms, rmsDbfs));
 
-            long pruneBefore = ms - MaxHistoryRetentionMs;
+            if (_lastObsMeterTime == DateTime.MinValue || ms >= _maxObsMeterTimestampMs)
+            {
+                _latestObsRmsDbfs = effectiveObsDbfs;
+                _lastObsMeterTime = timestamp;
+                _maxObsMeterTimestampMs = ms;
+            }
+
+            _obsMeterHistory.Add((ms, effectiveObsDbfs));
+
+            long pruneBefore = _maxObsMeterTimestampMs - MaxHistoryRetentionMs;
             int removeCount = 0;
             while (removeCount < _obsMeterHistory.Count && _obsMeterHistory[removeCount].TimestampMs < pruneBefore)
             {
@@ -266,8 +340,10 @@ public sealed class AudioCorrelationEngine : IDisposable
                 _obsMeterHistory.RemoveRange(0, removeCount);
             }
 
-            if (rmsDbfs >= _silenceDetector.ObsSilenceThresholdDbfs)
+            if (effectiveObsDbfs >= _silenceDetector.ObsSilenceThresholdDbfs)
             {
+                _pendingSilenceReadings.Clear();
+                DisarmPendingFlushTimerLocked();
                 _silenceDetector.Reset();
                 if (_hasSoundIssue)
                 {
@@ -276,9 +352,23 @@ public sealed class AudioCorrelationEngine : IDisposable
                     shouldEvaluate = true;
                 }
             }
-            else if (_hasSoundIssue)
+            else
             {
-                shouldEvaluate = true;
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                long horizonMs = Math.Max(nowMs, _maxObsMeterTimestampMs);
+                bool anyConfirmed = false;
+                bool flushed = FlushPendingSilenceReadingsLocked(horizonMs, forceFlushAll: false, ref anyConfirmed);
+                UpdatePendingFlushTimerLocked(nowMs);
+
+                if (anyConfirmed)
+                {
+                    _lastAudioIssueTime = DateTime.UtcNow;
+                    shouldEvaluate = true;
+                }
+                else if (flushed || _hasSoundIssue)
+                {
+                    shouldEvaluate = true;
+                }
             }
         }
 
@@ -286,6 +376,11 @@ public sealed class AudioCorrelationEngine : IDisposable
         {
             EvaluateSoundIssue();
         }
+    }
+
+    private bool IsObsMeterFreshLocked()
+    {
+        return _lastObsMeterTime != DateTime.MinValue && (DateTime.UtcNow - _lastObsMeterTime) <= TimeSpan.FromMilliseconds(1500);
     }
 
     private double GetCurrentObsRms()
@@ -298,7 +393,7 @@ public sealed class AudioCorrelationEngine : IDisposable
 
     private double GetCurrentObsRmsLocked()
     {
-        if (_lastObsMeterTime == DateTime.MinValue || (DateTime.UtcNow - _lastObsMeterTime) > TimeSpan.FromMilliseconds(1500))
+        if (!IsObsMeterFreshLocked())
         {
             return -100.0;
         }
@@ -308,12 +403,14 @@ public sealed class AudioCorrelationEngine : IDisposable
     // Direct in-memory feed for Single-PC mode (called per 100ms reading)
     public void ProcessClientReading(double clientRmsDbfs, long? sampleTimeMs = null)
     {
-        long timeMs = sampleTimeMs ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long timeMs = sampleTimeMs ?? nowMs;
         bool anyReadingConfirmed = false;
 
         lock (_lock)
         {
-            ProcessSingleSampleLocked(clientRmsDbfs, timeMs, ref anyReadingConfirmed);
+            if (!_isEnabled) return;
+            ProcessSingleSampleLocked(clientRmsDbfs, timeMs, nowMs, ref anyReadingConfirmed);
         }
 
         if (anyReadingConfirmed)
@@ -339,6 +436,8 @@ public sealed class AudioCorrelationEngine : IDisposable
 
         lock (_lock)
         {
+            if (!_isEnabled) return;
+
             long referenceTimeMs = serverNowMs;
             if (_obsMeterHistory.Count > 0 && Math.Abs(_obsMeterHistory[^1].TimestampMs - serverNowMs) > 60000)
             {
@@ -367,7 +466,7 @@ public sealed class AudioCorrelationEngine : IDisposable
             {
                 double reading = packet.Readings[i];
                 long sampleTimeMs = baseTimeMs - (long)((count - 1 - i) * 100);
-                ProcessSingleSampleLocked(reading, sampleTimeMs, ref anyPacketConfirmed);
+                ProcessSingleSampleLocked(reading, sampleTimeMs, serverNowMs, ref anyPacketConfirmed);
             }
         }
 
@@ -382,12 +481,49 @@ public sealed class AudioCorrelationEngine : IDisposable
         EvaluateSoundIssue();
     }
 
-    private void ProcessSingleSampleLocked(double clientRmsDbfs, long sampleTimeMs, ref bool anyReadingConfirmed)
+    private void ProcessSingleSampleLocked(double clientRmsDbfs, long sampleTimeMs, long nowMs, ref bool anyReadingConfirmed)
     {
+        long lagWindowMs = (long)Math.Round(_lagWindowSeconds * 1000);
+        bool obsFresh = IsObsMeterFreshLocked();
+        long horizonMs = Math.Max(nowMs, _maxObsMeterTimestampMs);
+
+        FlushPendingSilenceReadingsLocked(horizonMs, forceFlushAll: !obsFresh || lagWindowMs <= 0, ref anyReadingConfirmed);
+
         double obsSilenceRms = ResolveObsRmsForSilenceDetectionLocked(sampleTimeMs);
         double obsCorrRms = ResolveObsRmsAtTimeLocked(sampleTimeMs);
 
-        _silenceDetector.ProcessReading(clientRmsDbfs, obsSilenceRms);
+        bool shouldDefer = lagWindowMs > 0
+            && obsSilenceRms < _silenceDetector.ObsSilenceThresholdDbfs
+            && obsFresh
+            && horizonMs < sampleTimeMs + lagWindowMs
+            && (clientRmsDbfs > _silenceDetector.ClientActiveThresholdDbfs || _pendingSilenceReadings.Count > 0);
+
+        if (shouldDefer)
+        {
+            _pendingSilenceReadings.Enqueue((clientRmsDbfs, sampleTimeMs));
+            while (_pendingSilenceReadings.Count > MaxPendingSilenceReadings)
+            {
+                var (droppedClientRms, droppedSampleTimeMs) = _pendingSilenceReadings.Dequeue();
+                double droppedObsRms = ResolveObsRmsForSilenceDetectionLocked(droppedSampleTimeMs);
+                _silenceDetector.ProcessReading(droppedClientRms, droppedObsRms);
+                if (_silenceDetector.IsActivelyConfirmingIssue)
+                {
+                    anyReadingConfirmed = true;
+                }
+            }
+            UpdatePendingFlushTimerLocked(nowMs);
+        }
+        else
+        {
+            if (obsSilenceRms >= _silenceDetector.ObsSilenceThresholdDbfs)
+            {
+                _pendingSilenceReadings.Clear();
+                DisarmPendingFlushTimerLocked();
+            }
+
+            _silenceDetector.ProcessReading(clientRmsDbfs, obsSilenceRms);
+            UpdatePendingFlushTimerLocked(nowMs);
+        }
 
         if (!_simpleDetection)
         {
@@ -404,6 +540,35 @@ public sealed class AudioCorrelationEngine : IDisposable
         }
     }
 
+    private bool FlushPendingSilenceReadingsLocked(long horizonMs, bool forceFlushAll, ref bool anyReadingConfirmed)
+    {
+        if (_pendingSilenceReadings.Count == 0) return false;
+
+        long lagWindowMs = (long)Math.Round(_lagWindowSeconds * 1000);
+        bool flushedAny = false;
+
+        while (_pendingSilenceReadings.Count > 0)
+        {
+            var (clientRms, sampleTimeMs) = _pendingSilenceReadings.Peek();
+            if (!forceFlushAll && sampleTimeMs + lagWindowMs > horizonMs)
+            {
+                break;
+            }
+
+            _pendingSilenceReadings.Dequeue();
+            flushedAny = true;
+
+            double obsRms = ResolveObsRmsForSilenceDetectionLocked(sampleTimeMs);
+            _silenceDetector.ProcessReading(clientRms, obsRms);
+            if (_silenceDetector.IsActivelyConfirmingIssue)
+            {
+                anyReadingConfirmed = true;
+            }
+        }
+
+        return flushedAny;
+    }
+
     private double ResolveObsRmsForSilenceDetectionLocked(long sampleTimeMs)
     {
         double currentObsRms = ResolveObsRmsAtTimeLocked(sampleTimeMs);
@@ -418,7 +583,7 @@ public sealed class AudioCorrelationEngine : IDisposable
             return currentObsRms;
         }
 
-        if (_lastObsMeterTime == DateTime.MinValue || (DateTime.UtcNow - _lastObsMeterTime) > TimeSpan.FromMilliseconds(1500))
+        if (!IsObsMeterFreshLocked())
         {
             return -100.0;
         }
@@ -428,13 +593,15 @@ public sealed class AudioCorrelationEngine : IDisposable
             return currentObsRms;
         }
 
+        long leadAllowanceMs = Math.Min(500, lagWindowMs);
+        long windowStartMs = sampleTimeMs - leadAllowanceMs;
         long windowEndMs = sampleTimeMs + lagWindowMs;
 
         double maxRmsInWindow = currentObsRms;
         for (int i = _obsMeterHistory.Count - 1; i >= 0; i--)
         {
             var (ts, rms) = _obsMeterHistory[i];
-            if (ts > sampleTimeMs && ts <= windowEndMs)
+            if (ts >= windowStartMs && ts <= windowEndMs)
             {
                 if (rms > maxRmsInWindow)
                 {
@@ -444,10 +611,6 @@ public sealed class AudioCorrelationEngine : IDisposable
                 {
                     return rms;
                 }
-            }
-            if (ts <= sampleTimeMs)
-            {
-                break;
             }
         }
 
@@ -514,11 +677,73 @@ public sealed class AudioCorrelationEngine : IDisposable
         }
     }
 
+    private void UpdatePendingFlushTimerLocked(long nowMs)
+    {
+        if (!_isEnabled || _pendingSilenceReadings.Count == 0)
+        {
+            DisarmPendingFlushTimerLocked();
+            return;
+        }
+
+        long lagWindowMs = (long)Math.Round(_lagWindowSeconds * 1000);
+        if (lagWindowMs <= 0)
+        {
+            DisarmPendingFlushTimerLocked();
+            return;
+        }
+
+        var oldest = _pendingSilenceReadings.Peek();
+        long dueMs = Math.Max(15, (oldest.SampleTimeMs + lagWindowMs) - nowMs);
+        try
+        {
+            _pendingFlushTimer.Change(dueMs, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void DisarmPendingFlushTimerLocked()
+    {
+        try
+        {
+            _pendingFlushTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnPendingFlushTimerFired(object? state)
+    {
+        bool flushed = false;
+        bool anyConfirmed = false;
+        lock (_lock)
+        {
+            if (!_isEnabled) return;
+
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long horizonMs = Math.Max(nowMs, _maxObsMeterTimestampMs);
+            flushed = FlushPendingSilenceReadingsLocked(horizonMs, forceFlushAll: !IsObsMeterFreshLocked(), ref anyConfirmed);
+            if (anyConfirmed)
+            {
+                _lastAudioIssueTime = DateTime.UtcNow;
+            }
+            UpdatePendingFlushTimerLocked(nowMs);
+        }
+
+        if (flushed || anyConfirmed)
+        {
+            EvaluateSoundIssue();
+        }
+    }
+
     private void OnExpirationTimerFired(object? state)
     {
         bool shouldClear = false;
         lock (_lock)
         {
+            if (!_isEnabled) return;
             if (_hasSoundIssue)
             {
                 if (_lastAudioIssueTime.HasValue)
@@ -572,6 +797,8 @@ public sealed class AudioCorrelationEngine : IDisposable
         bool simpleMode;
         lock (_lock)
         {
+            if (!_isEnabled) return;
+
             // Alert Suppression Hierarchy:
             // OBS Device Disconnected -> OBS Device Muted -> Not In Active Scene -> Correlation Sound Issue
             suppressed = _isObsDeviceDisconnected || _isObsDeviceMuted || _isNotInActiveScene;
@@ -682,13 +909,16 @@ public sealed class AudioCorrelationEngine : IDisposable
         {
             _latestObsRmsDbfs = -100.0;
             _lastObsMeterTime = DateTime.MinValue;
+            _maxObsMeterTimestampMs = long.MinValue;
             _obsMeterHistory.Clear();
+            _pendingSilenceReadings.Clear();
             _clockOffsetMs = null;
             _lastPacketTime = DateTime.MinValue;
             _hasSoundIssue = false;
             _isNotInActiveScene = false;
             _lastAudioIssueTime = null;
             DisarmExpirationTimerLocked();
+            DisarmPendingFlushTimerLocked();
         }
 
         _silenceDetector.Reset();
@@ -698,5 +928,6 @@ public sealed class AudioCorrelationEngine : IDisposable
     public void Dispose()
     {
         _expirationTimer.Dispose();
+        _pendingFlushTimer.Dispose();
     }
 }

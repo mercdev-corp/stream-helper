@@ -90,7 +90,7 @@ public sealed class PearsonCorrelationEngine
         }
         for (int i = 0; i < obsArr.Length; i++)
         {
-            clampedObsArr[i] = Math.Max(-60.0, obsArr[i]);
+            clampedObsArr[i] = Math.Max(-80.0, obsArr[i]);
         }
 
         // Calculate client variance over clamped samples
@@ -280,7 +280,7 @@ public sealed class PearsonCorrelationEngine
         return sumDiff / n;
     }
 
-    public static double CalculateLaggedDifference(double[] client, double[] obs, int lag, double toleranceDb)
+    public static double CalculateLaggedDifference(double[] client, double[] obs, int lag, double toleranceDb, double obsSilenceThresholdDbfs = -65.0)
     {
         int n;
         int startX = 0;
@@ -326,9 +326,9 @@ public sealed class PearsonCorrelationEngine
             {
                 activeCount++;
 
-                if (o < -60.0)
+                if (o < obsSilenceThresholdDbfs)
                 {
-                    // OBS is below the -60 dBFS silence floor while client is active (> -60 dBFS).
+                    // OBS is below the silence floor while client is active (> -60 dBFS).
                     // Treat silent OBS sample as full signal loss rather than minor attenuation.
                     sumAttenuation += Math.Max(c - o, c - (-100.0));
                 }

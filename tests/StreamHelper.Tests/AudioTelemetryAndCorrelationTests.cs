@@ -88,24 +88,24 @@ public sealed class AudioTelemetryAndCorrelationTests
     {
         var detector = new ConditionalSilenceDetector();
         Assert.AreEqual(-60.0, detector.ClientActiveThresholdDbfs, 0.001);
-        Assert.AreEqual(-60.0, detector.ObsSilenceThresholdDbfs, 0.001);
+        Assert.AreEqual(-65.0, detector.ObsSilenceThresholdDbfs, 0.001);
         Assert.AreEqual(10, detector.ConsecutiveReadingsRequired);
 
-        // Low-volume scene: client active at -52.0 dBFS, OBS also capturing at -52.0 dBFS
-        // Since -52.0 >= -60.0 dBFS, it should not trigger silence alert despite client being active
+        // Low-volume scene: client active at -52.0 dBFS, OBS capturing quietly at -65.0 dBFS
+        // Since -65.0 >= -65.0 dBFS, it should not trigger silence alert despite client being active
         for (int i = 0; i < 20; i++)
-        {
-            Assert.IsFalse(detector.ProcessReading(-52.0, -52.0));
-        }
-        Assert.IsFalse(detector.IsAlertActive);
-
-        // True silence in OBS during quiet footsteps (-52.0 dBFS > -60.0 dBFS, OBS at -65.0 dBFS < -60.0 dBFS)
-        // Triggers on the 10th reading (1.0 second)
-        for (int i = 0; i < 9; i++)
         {
             Assert.IsFalse(detector.ProcessReading(-52.0, -65.0));
         }
-        Assert.IsTrue(detector.ProcessReading(-52.0, -65.0));
+        Assert.IsFalse(detector.IsAlertActive);
+
+        // True silence in OBS during quiet footsteps (-52.0 dBFS > -60.0 dBFS, OBS at -66.0 dBFS < -65.0 dBFS)
+        // Triggers on the 10th reading (1.0 second)
+        for (int i = 0; i < 9; i++)
+        {
+            Assert.IsFalse(detector.ProcessReading(-52.0, -66.0));
+        }
+        Assert.IsTrue(detector.ProcessReading(-52.0, -66.0));
         Assert.IsTrue(detector.IsAlertActive);
     }
 
@@ -362,7 +362,8 @@ public sealed class AudioTelemetryAndCorrelationTests
             silenceDetector: silenceDetector,
             correlationEngine: correlationEngine,
             toleranceDb: 0.0,
-            simpleMode: true);
+            simpleMode: true,
+            lagWindowSeconds: 0.0);
 
         // Case 1: In simple mode, active client (-20 dBFS) and non-silent OBS (-30 dBFS)
         // Even with 0 correlation and 0 tolerance, it should NOT alert!
@@ -544,7 +545,7 @@ public sealed class AudioTelemetryAndCorrelationTests
     public void AudioCorrelationEngine_DiagnosticMusicScenarios()
     {
         // Scenario 1: Compressed music with low variance (-18 to -20 dBFS) and OBS silent (-100 dBFS)
-        var engine1 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: false);
+        var engine1 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: false, lagWindowSeconds: 0.0);
         for (int p = 1; p <= 10; p++)
         {
             var readings = new float[10];
@@ -560,7 +561,7 @@ public sealed class AudioTelemetryAndCorrelationTests
         Assert.IsTrue(engine1.HasSoundIssue, "Scenario 1: Compressed music with -100 OBS should trigger sound issue");
 
         // Scenario 2: Music with quiet dip below -45 dBFS every 2 seconds, and OBS silent (-100 dBFS)
-        var engine2 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: true);
+        var engine2 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: true, lagWindowSeconds: 0.0);
         for (int p = 1; p <= 10; p++)
         {
             var readings = new float[10];
@@ -579,13 +580,13 @@ public sealed class AudioTelemetryAndCorrelationTests
         }
         Assert.IsTrue(engine2.HasSoundIssue, "Scenario 2: Music with quiet dips in simple mode should trigger sound issue");
 
-        // Scenario 3: Music at -20 dBFS, OBS has noise floor at -65 dBFS, simple mode
-        var engine3 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: true);
+        // Scenario 3: Music at -20 dBFS, OBS has noise floor below -65 dBFS (-70/-68), simple mode
+        var engine3 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: true, lagWindowSeconds: 0.0);
         for (int p = 1; p <= 10; p++)
         {
             var readings = new float[10];
             for (int i = 0; i < 10; i++) readings[i] = -20.0f;
-            engine3.IngestObsAudioMeter(-65.0, -60.0, DateTime.UtcNow);
+            engine3.IngestObsAudioMeter(-70.0, -68.0, DateTime.UtcNow);
             engine3.ProcessTelemetryPacket(new AudioTelemetryPacket
             {
                 SequenceNumber = (ulong)p,
@@ -593,16 +594,16 @@ public sealed class AudioTelemetryAndCorrelationTests
                 Readings = readings
             });
         }
-        Assert.IsTrue(engine3.HasSoundIssue, "Scenario 3: Music active with OBS noise floor -65dBFS in simple mode should trigger sound issue");
+        Assert.IsTrue(engine3.HasSoundIssue, "Scenario 3: Music active with OBS noise floor below -65dBFS in simple mode should trigger sound issue");
 
-        // Scenario 4: Music at -20 dBFS, OBS has noise floor at -65 dBFS, normal mode with tolerance 20
-        var engine4 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: false);
+        // Scenario 4: Music at -20 dBFS, OBS has noise floor below -65 dBFS (-70/-68), normal mode with tolerance 20
+        var engine4 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: false, lagWindowSeconds: 0.0);
         var rnd = new Random(123);
         for (int p = 1; p <= 10; p++)
         {
             var readings = new float[10];
             for (int i = 0; i < 10; i++) readings[i] = (float)(-25.0 + rnd.NextDouble() * 15.0);
-            engine4.IngestObsAudioMeter(-65.0, -60.0, DateTime.UtcNow);
+            engine4.IngestObsAudioMeter(-70.0, -68.0, DateTime.UtcNow);
             engine4.ProcessTelemetryPacket(new AudioTelemetryPacket
             {
                 SequenceNumber = (ulong)p,
@@ -610,12 +611,12 @@ public sealed class AudioTelemetryAndCorrelationTests
                 Readings = readings
             });
         }
-        Assert.IsTrue(engine4.HasSoundIssue, "Scenario 4: Dynamic music with OBS noise -65dBFS in normal mode should trigger sound issue");
+        Assert.IsTrue(engine4.HasSoundIssue, "Scenario 4: Dynamic music with OBS noise below -65dBFS in normal mode should trigger sound issue");
 
         // Scenario 5: Realistic music with speech/pauses, OBS silent (-100 dBFS), normal mode with ANY tolerance (0 to 40)
         for (int tol = 0; tol <= 40; tol += 10)
         {
-            var engine5 = new AudioCorrelationEngine(toleranceDb: tol, simpleMode: false);
+            var engine5 = new AudioCorrelationEngine(toleranceDb: tol, simpleMode: false, lagWindowSeconds: 0.0);
             for (int p = 1; p <= 10; p++)
             {
                 var readings = new float[10];
@@ -636,7 +637,7 @@ public sealed class AudioTelemetryAndCorrelationTests
         }
 
         // Scenario 6: Mastered music with low variance (variance ~2.5), OBS silent (-100 dBFS), normal mode
-        var engine6 = new AudioCorrelationEngine(toleranceDb: 0, simpleMode: false);
+        var engine6 = new AudioCorrelationEngine(toleranceDb: 0, simpleMode: false, lagWindowSeconds: 0.0);
         for (int p = 1; p <= 10; p++)
         {
             var readings = new float[10];
@@ -651,13 +652,13 @@ public sealed class AudioTelemetryAndCorrelationTests
         }
         Assert.IsTrue(engine6.HasSoundIssue, "Scenario 6: Low variance music, -100 OBS, normal mode tol=0 should trigger sound issue");
 
-        // Scenario 7: Low variance music, OBS noise floor at -65 dBFS, normal mode with tol=20
-        var engine7 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: false);
+        // Scenario 7: Low variance music, OBS noise floor below -65 dBFS (-70/-68), normal mode with tol=20
+        var engine7 = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: false, lagWindowSeconds: 0.0);
         for (int p = 1; p <= 10; p++)
         {
             var readings = new float[10];
             for (int i = 0; i < 10; i++) readings[i] = (float)(-20.0 + (i % 2 == 0 ? 1.0 : -1.0));
-            engine7.IngestObsAudioMeter(-65.0, -60.0, DateTime.UtcNow);
+            engine7.IngestObsAudioMeter(-70.0, -68.0, DateTime.UtcNow);
             engine7.ProcessTelemetryPacket(new AudioTelemetryPacket
             {
                 SequenceNumber = (ulong)p,
@@ -665,7 +666,7 @@ public sealed class AudioTelemetryAndCorrelationTests
                 Readings = readings
             });
         }
-        Assert.IsTrue(engine7.HasSoundIssue, "Scenario 7: Low variance music, OBS noise floor -65dBFS, normal mode tol=20 should trigger sound issue");
+        Assert.IsTrue(engine7.HasSoundIssue, "Scenario 7: Low variance music, OBS noise floor below -65dBFS, normal mode tol=20 should trigger sound issue");
     }
 
     [TestMethod]
@@ -1148,7 +1149,7 @@ public sealed class AudioTelemetryAndCorrelationTests
         {
             foreach (int toleranceDb in new[] { 20, 30 })
             {
-                var engine = new AudioCorrelationEngine(toleranceDb: toleranceDb, simpleMode: simpleMode, lagWindowSeconds: 1.0);
+                using var engine = new AudioCorrelationEngine(toleranceDb: toleranceDb, simpleMode: simpleMode, lagWindowSeconds: 0.0);
                 var baseUtc = DateTime.UtcNow;
                 long baseMs = new DateTimeOffset(baseUtc).ToUnixTimeMilliseconds();
 
@@ -1178,7 +1179,7 @@ public sealed class AudioTelemetryAndCorrelationTests
     {
         foreach (bool simpleMode in new[] { false, true })
         {
-            var engine = new AudioCorrelationEngine(toleranceDb: 30, simpleMode: simpleMode, lagWindowSeconds: 1.0);
+            using var engine = new AudioCorrelationEngine(toleranceDb: 30, simpleMode: simpleMode, lagWindowSeconds: 0.0);
             var baseUtc = DateTime.UtcNow;
             long serverBaseMs = new DateTimeOffset(baseUtc).ToUnixTimeMilliseconds();
 
@@ -1207,7 +1208,7 @@ public sealed class AudioTelemetryAndCorrelationTests
     {
         foreach (bool simpleMode in new[] { false, true })
         {
-            var engine = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: simpleMode, lagWindowSeconds: 1.0);
+            using var engine = new AudioCorrelationEngine(toleranceDb: 20, simpleMode: simpleMode, lagWindowSeconds: 1.0);
             var baseUtc = DateTime.UtcNow;
             long baseMs = new DateTimeOffset(baseUtc).ToUnixTimeMilliseconds();
 
@@ -1222,5 +1223,216 @@ public sealed class AudioTelemetryAndCorrelationTests
                 Assert.IsFalse(engine.HasSoundIssue, $"SimpleMode={simpleMode}: Client audio <= -60 dBFS must not trigger sound issue at step {i}");
             }
         }
+    }
+
+    [TestMethod]
+    public void PearsonCorrelationEngine_AttenuatedObsEnvelope_PreservesCorrelationDynamics()
+    {
+        var engine = new PearsonCorrelationEngine(
+            windowSize: 60,
+            maxLagSteps: 10,
+            varianceThreshold: 1.0,
+            minCorrelationThreshold: 0.5,
+            consecutiveLowCorrCountRequired: 10,
+            toleranceDb: 20.0);
+
+        // Client varies between -45 and -30 dBFS; OBS captures same envelope attenuated by 18 dB (-63 to -48 dBFS)
+        for (int i = 0; i < 60; i++)
+        {
+            double wave = Math.Sin(i * 0.4) * 7.5; // +/- 7.5 dB around midpoint
+            double clientDb = -37.5 + wave;        // [-45.0, -30.0]
+            double obsDb = clientDb - 18.0;        // [-63.0, -48.0]
+            engine.AddSamples(clientDb, obsDb);
+        }
+
+        Assert.IsTrue(engine.HasValidCalculation);
+        Assert.IsGreaterThanOrEqualTo(0.9, engine.LastCalculatedMaxCorrelation, "Clamping OBS at -80 dBFS must preserve attenuated envelope correlation");
+        Assert.IsLessThanOrEqualTo(20.0, engine.LastCalculatedDifference, "18 dB attenuation must remain within 20 dB tolerance");
+        Assert.IsFalse(engine.IsAlertActive, "Attenuated OBS audio within tolerance must not trigger alert");
+    }
+
+    [TestMethod]
+    public void AudioCorrelationEngine_ObsPeakMinus60ToMinus54Dbfs_WithLowerRms_ClearsAndSuppressesSilence_BothModes()
+    {
+        foreach (bool simpleMode in new[] { false, true })
+        {
+            using var engine = new AudioCorrelationEngine(toleranceDb: 20.0, simpleMode: simpleMode, lagWindowSeconds: 1.0);
+            var baseUtc = DateTime.UtcNow;
+            long baseMs = new DateTimeOffset(baseUtc).ToUnixTimeMilliseconds();
+
+            // Phase 1: Gaming PC active (-45 dBFS) while OBS meter shows visible peaks (-60 to -54 dBFS) with lower RMS (-68 to -66 dBFS)
+            for (int i = 0; i < 30; i++)
+            {
+                double obsRms = -68.0 + (i % 3); // -68, -67, -66 dBFS (< -65)
+                double obsPeak = -60.0 + (i % 7); // -60 to -54 dBFS (>= -65)
+                var time = baseUtc.AddMilliseconds(i * 100);
+                long timeMs = baseMs + (i * 100);
+                engine.IngestObsAudioMeter(obsRms, obsPeak, time);
+                engine.ProcessClientReading(-45.0, timeMs);
+                Assert.IsFalse(engine.HasSoundIssue, $"SimpleMode={simpleMode}: Visible OBS peak {obsPeak} dBFS must suppress silence alert at step {i}");
+            }
+
+            // Phase 2: Trigger an active silence issue (OBS drops to -100/-100 past lag window)
+            for (int i = 30; i < 60; i++)
+            {
+                var time = baseUtc.AddMilliseconds(i * 100);
+                long timeMs = baseMs + (i * 100);
+                engine.IngestObsAudioMeter(-100.0, -100.0, time);
+                engine.ProcessClientReading(-45.0, timeMs);
+            }
+            Assert.IsTrue(engine.HasSoundIssue, $"SimpleMode={simpleMode}: True OBS silence must trigger alert");
+
+            // Phase 3: OBS recovers with visible -58 dBFS peak even though RMS is -67 dBFS and client is quiet (-65 dBFS)
+            var recoverTime = baseUtc.AddMilliseconds(6000);
+            engine.IngestObsAudioMeter(-67.0, -58.0, recoverTime);
+            Assert.IsFalse(engine.HasSoundIssue, $"SimpleMode={simpleMode}: OBS peak -58 dBFS must immediately clear active silence alert");
+        }
+    }
+
+    [TestMethod]
+    public void AudioCorrelationEngine_CausalLagCompensation_RealTimeDelayedObs_DefersAndResolvesWithoutFalseAlert()
+    {
+        foreach (bool simpleMode in new[] { false, true })
+        {
+            // With lagWindow = 0.0s, real-time 800ms OBS delay triggers a silence alert
+            using var noLagEngine = new AudioCorrelationEngine(toleranceDb: 20.0, simpleMode: simpleMode, lagWindowSeconds: 0.0);
+            // With lagWindow = 1.0s and 2.0s, real-time 800ms OBS delay defers evaluation and clears without false positives
+            using var lag1sEngine = new AudioCorrelationEngine(toleranceDb: 20.0, simpleMode: simpleMode, lagWindowSeconds: 1.0);
+            using var lag2sEngine = new AudioCorrelationEngine(toleranceDb: 20.0, simpleMode: simpleMode, lagWindowSeconds: 2.0);
+
+            var startUtc = DateTime.UtcNow;
+            long startMs = new DateTimeOffset(startUtc).ToUnixTimeMilliseconds();
+
+            // Simulate 25 steps (2.5s) in causal order: at step i, OBS reports what happened 800ms earlier
+            for (int i = 0; i < 25; i++)
+            {
+                long tMs = startMs + (i * 100);
+                var tUtc = startUtc.AddMilliseconds(i * 100);
+
+                // OBS is silent for the first 800ms (i < 8), then outputs active audio (-25 dBFS)
+                double obsLevel = i < 8 ? -100.0 : -25.0;
+
+                noLagEngine.IngestObsAudioMeter(obsLevel, obsLevel, tUtc);
+                noLagEngine.ProcessClientReading(-25.0, tMs);
+
+                lag1sEngine.IngestObsAudioMeter(obsLevel, obsLevel, tUtc);
+                lag1sEngine.ProcessClientReading(-25.0, tMs);
+                Assert.IsFalse(lag1sEngine.HasSoundIssue, $"SimpleMode={simpleMode}, Lag=1.0s: Causal lag deferral must prevent false alert at step {i}");
+
+                lag2sEngine.IngestObsAudioMeter(obsLevel, obsLevel, tUtc);
+                lag2sEngine.ProcessClientReading(-25.0, tMs);
+                Assert.IsFalse(lag2sEngine.HasSoundIssue, $"SimpleMode={simpleMode}, Lag=2.0s: Causal lag deferral must prevent false alert at step {i}");
+            }
+
+            // Wait: on noLagEngine at step 10 (i=10), OBS recovered at i=8 (after 8 readings < 10 required),
+            // so verify with a 1200ms delay against 0.0s vs 1.5s lag window to confirm 0.0s DOES trigger!
+            using var noLag1200 = new AudioCorrelationEngine(toleranceDb: 20.0, simpleMode: simpleMode, lagWindowSeconds: 0.0);
+            using var lag1500 = new AudioCorrelationEngine(toleranceDb: 20.0, simpleMode: simpleMode, lagWindowSeconds: 1.5);
+            for (int i = 0; i < 25; i++)
+            {
+                long tMs = startMs + (i * 100);
+                var tUtc = startUtc.AddMilliseconds(i * 100);
+                double obsLevel = i < 12 ? -100.0 : -25.0;
+
+                noLag1200.IngestObsAudioMeter(obsLevel, obsLevel, tUtc);
+                noLag1200.ProcessClientReading(-25.0, tMs);
+                if (i == 9)
+                {
+                    Assert.IsTrue(noLag1200.HasSoundIssue, $"SimpleMode={simpleMode}, Lag=0.0s: 1200ms delay should trigger at 1.0s when lag window is 0.0s");
+                }
+
+                lag1500.IngestObsAudioMeter(obsLevel, obsLevel, tUtc);
+                lag1500.ProcessClientReading(-25.0, tMs);
+                Assert.IsFalse(lag1500.HasSoundIssue, $"SimpleMode={simpleMode}, Lag=1.5s: 1200ms delay must not false-alert at step {i}");
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task AudioCorrelationEngine_CausalLagCompensation_FlushTimerTriggersWhenObsStopsSendingMeters()
+    {
+        var silenceDetector = new ConditionalSilenceDetector(consecutiveReadingsRequired: 10);
+        using var engine = new AudioCorrelationEngine(silenceDetector: silenceDetector, simpleMode: true, lagWindowSeconds: 0.3);
+
+        var now = DateTime.UtcNow;
+        long nowMs = new DateTimeOffset(now).ToUnixTimeMilliseconds();
+
+        // Prime OBS freshness with silent meter, then feed 10 active client readings without any more OBS meters
+        engine.IngestObsAudioMeter(-100.0, -100.0, now);
+        for (int i = 0; i < 10; i++)
+        {
+            engine.ProcessClientReading(-20.0, nowMs + i * 10);
+        }
+
+        // Immediately, samples are deferred within the 300ms lag window
+        Assert.IsFalse(engine.HasSoundIssue, "Deferred samples should not trigger before lag window elapses");
+
+        // Wait for the 300ms lag window + flush timer to fire
+        await Task.Delay(550);
+
+        Assert.IsTrue(engine.HasSoundIssue, "Flush timer must evaluate expired pending readings and trigger sound issue");
+    }
+
+    [TestMethod]
+    public void AudioCorrelationEngine_BidirectionalLagAllowance_ObsAheadBy300ms_SuppressesSilence()
+    {
+        using var engine = new AudioCorrelationEngine(simpleMode: true, lagWindowSeconds: 1.0);
+        var baseUtc = DateTime.UtcNow;
+        long baseMs = new DateTimeOffset(baseUtc).ToUnixTimeMilliseconds();
+
+        // OBS received active audio 300ms earlier than client sample timestamps (within min(500ms, lagWindow)=500ms lead allowance)
+        for (int i = 0; i < 15; i++)
+        {
+            long tMs = baseMs + i * 100;
+            engine.IngestObsAudioMeter(-25.0, -20.0, baseUtc.AddMilliseconds(i * 100 - 300));
+            engine.IngestObsAudioMeter(-100.0, -100.0, baseUtc.AddMilliseconds(i * 100));
+            engine.ProcessClientReading(-25.0, tMs);
+            Assert.IsFalse(engine.HasSoundIssue, $"Bidirectional lead allowance must match OBS audio 300ms ahead at step {i}");
+        }
+    }
+
+    [TestMethod]
+    public void AudioCorrelationEngine_SetEnabled_FalseResetsAndIgnoresInputs_TrueResumes()
+    {
+        var silenceDetector = new ConditionalSilenceDetector(consecutiveReadingsRequired: 2);
+        using var engine = new AudioCorrelationEngine(silenceDetector: silenceDetector, simpleMode: true, lagWindowSeconds: 0.0);
+
+        Assert.IsTrue(engine.IsEnabled);
+
+        bool? lastEvent = null;
+        engine.SoundIssueChanged += v => lastEvent = v;
+
+        // Trigger active sound issue
+        engine.ProcessClientReading(-20.0);
+        engine.ProcessClientReading(-20.0);
+        Assert.IsTrue(engine.HasSoundIssue);
+        Assert.IsTrue(lastEvent == true);
+
+        // Disable engine -> immediately clears alert and notifies
+        engine.SetEnabled(false);
+        Assert.IsFalse(engine.IsEnabled);
+        Assert.IsFalse(engine.HasSoundIssue);
+        Assert.IsTrue(lastEvent == false);
+
+        // Subsequent inputs while disabled are ignored
+        engine.IngestObsAudioMeter(-100.0, -100.0, DateTime.UtcNow);
+        engine.ProcessClientReading(-20.0);
+        engine.ProcessClientReading(-20.0);
+        engine.ProcessTelemetryPacket(new AudioTelemetryPacket
+        {
+            SequenceNumber = 1,
+            TimestampUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Readings = new float[] { -20f, -20f, -20f, -20f }
+        });
+        Assert.IsFalse(engine.HasSoundIssue, "Disabled correlation engine must ignore all incoming readings and packets");
+
+        // Re-enable -> resumes cleanly
+        engine.SetEnabled(true);
+        Assert.IsTrue(engine.IsEnabled);
+        Assert.IsFalse(engine.HasSoundIssue);
+
+        engine.ProcessClientReading(-20.0);
+        engine.ProcessClientReading(-20.0);
+        Assert.IsTrue(engine.HasSoundIssue, "Re-enabled correlation engine must detect issues again");
     }
 }

@@ -284,8 +284,8 @@ public sealed class ServerNetworkingAndSettingsTests
         Assert.AreEqual(SystemColors.GrayText, form.VersionLabel.ForeColor);
         Assert.IsTrue(form.Controls.Contains(form.VersionLabel));
 
-        // Verify position is between left button (X=20, Width=100) and right button (X=300, Width=100) at Y=585
-        Assert.AreEqual(585, form.VersionLabel.Location.Y);
+        // Verify position is between left button (X=20, Width=100) and right button (X=300, Width=100) at Y=613
+        Assert.AreEqual(613, form.VersionLabel.Location.Y);
         Assert.IsGreaterThanOrEqualTo(form.VersionLabel.Location.X, 120);
         Assert.IsLessThanOrEqualTo(form.VersionLabel.Right, 300);
     }
@@ -325,6 +325,7 @@ public sealed class ServerNetworkingAndSettingsTests
         _ = form.Handle;
 
         var obsCbo = form.ObsAudioComboBox;
+        var enableChk = form.EnableAudioDetectionCheckBox;
         var simpleChk = form.SimpleAudioIssueDetectionCheckBox;
         var lagBar = form.AudioLagWindowTrackBar;
         var lagLbl = form.AudioLagWindowValueLabel;
@@ -332,6 +333,7 @@ public sealed class ServerNetworkingAndSettingsTests
         var toleranceLbl = form.AudioMatchToleranceValueLabel;
 
         Assert.IsNotNull(obsCbo);
+        Assert.IsNotNull(enableChk);
         Assert.IsNotNull(simpleChk);
         Assert.IsNotNull(lagBar);
         Assert.IsNotNull(lagLbl);
@@ -339,14 +341,16 @@ public sealed class ServerNetworkingAndSettingsTests
         Assert.IsNotNull(toleranceLbl);
 
         // Control order/placement:
-        // Lag slider below OBS combo; Switch below Lag slider; Tolerance slider below Switch
-        Assert.IsTrue(lagLbl.Top >= obsCbo.Bottom, $"Lag window label (top={lagLbl.Top}) should be below OBS audio combo (bottom={obsCbo.Bottom})");
+        // Enable checkbox below OBS combo; Lag slider below Enable checkbox; Switch below Lag slider; Tolerance slider below Switch
+        Assert.IsTrue(enableChk.Top >= obsCbo.Bottom, $"Enable checkbox (top={enableChk.Top}) should be below OBS audio combo (bottom={obsCbo.Bottom})");
+        Assert.IsTrue(lagLbl.Top >= enableChk.Bottom, $"Lag window label (top={lagLbl.Top}) should be below Enable checkbox (bottom={enableChk.Bottom})");
         Assert.IsTrue(lagBar.Top >= lagLbl.Bottom, $"Lag window trackbar (top={lagBar.Top}) should be below Lag window label (bottom={lagLbl.Bottom})");
         Assert.IsTrue(simpleChk.Top >= lagBar.Bottom, $"Simple checkbox (top={simpleChk.Top}) should be below Lag window trackbar (bottom={lagBar.Bottom})");
         Assert.IsTrue(toleranceLbl.Top >= simpleChk.Bottom, $"Tolerance label (top={toleranceLbl.Top}) should be below Simple checkbox (bottom={simpleChk.Bottom})");
         Assert.IsTrue(toleranceBar.Top >= toleranceLbl.Bottom, $"Tolerance trackbar (top={toleranceBar.Top}) should be below Tolerance label (bottom={toleranceLbl.Bottom})");
 
         // 20px right margin
+        Assert.IsTrue(enableChk.Right <= form.ClientSize.Width - 20, $"Enable checkbox right ({enableChk.Right}) exceeds margin ({form.ClientSize.Width - 20})");
         Assert.IsTrue(simpleChk.Right <= form.ClientSize.Width - 20, $"Simple checkbox right ({simpleChk.Right}) exceeds margin ({form.ClientSize.Width - 20})");
         Assert.IsTrue(lagBar.Right <= form.ClientSize.Width - 20, $"Lag bar right ({lagBar.Right}) exceeds margin ({form.ClientSize.Width - 20})");
         Assert.IsTrue(lagLbl.Right <= form.ClientSize.Width - 20, $"Lag label right ({lagLbl.Right}) exceeds margin ({form.ClientSize.Width - 20})");
@@ -354,6 +358,8 @@ public sealed class ServerNetworkingAndSettingsTests
         Assert.IsTrue(toleranceLbl.Right <= form.ClientSize.Width - 20, $"Tolerance label right ({toleranceLbl.Right}) exceeds margin ({form.ClientSize.Width - 20})");
 
         // Initial state from settings
+        Assert.IsTrue(enableChk.Checked);
+        Assert.IsTrue(obsCbo.Enabled);
         Assert.IsFalse(simpleChk.Checked);
         Assert.IsTrue(toleranceBar.Enabled);
         Assert.AreEqual(15, toleranceBar.Value);
@@ -795,8 +801,10 @@ public sealed class ServerNetworkingAndSettingsTests
         public bool IsReconnecting => false;
         public bool HasNetworkIssue => false;
         public bool HasRenderIssue => false;
-        public bool IsCaptureDeviceDisconnected => !AvailableInputs.Contains("Game Audio");
-        public bool IsCaptureDeviceMuted => false;
+        public bool IsCaptureDeviceDisconnected { get; set; }
+        public bool IsCaptureDeviceMuted { get; set; }
+        public bool AudioMeteringEnabled { get; private set; } = true;
+        public int SetAudioMeteringEnabledCallCount { get; private set; }
         public List<string> AvailableInputs { get; set; } = new();
         public IReadOnlyList<string> AvailableAudioInputs => AvailableInputs;
         public ObsConnectionState ConnectionState => IsConnected ? ObsConnectionState.Connected : ObsConnectionState.Disconnected;
@@ -824,6 +832,11 @@ public sealed class ServerNetworkingAndSettingsTests
         public void ConnectAsync(string host, int port, string? password) => ConnectAsyncCallCount++;
         public void DisconnectAsync() { }
         public void SetAudioInputName(string? name) { }
+        public void SetAudioMeteringEnabled(bool enabled)
+        {
+            AudioMeteringEnabled = enabled;
+            SetAudioMeteringEnabledCallCount++;
+        }
         public void SetSkippedFramesThreshold(int threshold) { }
         public void SetSkippedFramesPeriod(int seconds) => SkippedFramesPeriodSeconds = seconds;
         public void SetRetryTimeout(int retryTimeoutSeconds) => RetryTimeoutSeconds = retryTimeoutSeconds;
@@ -854,6 +867,7 @@ public sealed class ServerNetworkingAndSettingsTests
             var fakeObs = new FakeObsMonitor();
             fakeObs.IsConnected = true;
             fakeObs.AvailableInputs = new List<string> { "Game Audio" };
+            fakeObs.IsCaptureDeviceDisconnected = false;
             fakeObs.IsAudioSourceInCurrentScene = true;
 
             var silenceDetector = new ConditionalSilenceDetector(consecutiveReadingsRequired: 1);
@@ -1028,6 +1042,189 @@ public sealed class ServerNetworkingAndSettingsTests
 
             Assert.IsFalse(settings.IsPaused, "Settings should reflect unpaused state");
             Assert.AreEqual(2, fakeObs.ConnectAsyncCallCount, "Should restart OBS monitor with ConnectAsync when resumed");
+        }
+        finally
+        {
+            if (Directory.Exists(tempFolder)) Directory.Delete(tempFolder, true);
+        }
+    }
+
+    [TestMethod]
+    public void ServerSettings_AudioIssueDetectionEnabled_DefaultsToTrueAndSurvivesLegacyJson()
+    {
+        var tempFolder = TestDirectory.Create("ServerAudioDetectionEnabledLegacy");
+        try
+        {
+            var def = new ServerSettings();
+            Assert.IsTrue(def.AudioIssueDetectionEnabled);
+
+            var filePath = ServerSettings.GetFilePath(tempFolder);
+            Directory.CreateDirectory(tempFolder);
+            File.WriteAllText(filePath, "{\"Port\":19205,\"RetryTimeout\":5}");
+
+            var legacyLoaded = ServerSettings.Load(tempFolder);
+            Assert.IsTrue(legacyLoaded.AudioIssueDetectionEnabled, "Legacy JSON omitting AudioIssueDetectionEnabled must default to true");
+
+            legacyLoaded.AudioIssueDetectionEnabled = false;
+            legacyLoaded.Save(tempFolder);
+
+            var roundtrip = ServerSettings.Load(tempFolder);
+            Assert.IsFalse(roundtrip.AudioIssueDetectionEnabled);
+        }
+        finally
+        {
+            if (Directory.Exists(tempFolder)) Directory.Delete(tempFolder, true);
+        }
+    }
+
+    [TestMethod]
+    public void AudioTelemetryReceiver_SetPort_UpdatesPortWithoutStartingListener()
+    {
+        using var engine = new AudioCorrelationEngine();
+        using var receiver = new AudioTelemetryReceiver(engine, 14111);
+
+        Assert.IsFalse(receiver.IsListening);
+        Assert.AreEqual(14111, receiver.Port);
+
+        receiver.SetPort(14112);
+
+        Assert.AreEqual(14112, receiver.Port);
+        Assert.IsFalse(receiver.IsListening, "SetPort must not start UDP listening while detection is disabled");
+    }
+
+    [TestMethod]
+    public void ServerSettingsForm_DisableAudioDetection_DisablesDependentControlsAndKeepsObsComboEnabled()
+    {
+        var tempFolder = TestDirectory.Create("ServerFormDisableAudioDetection");
+        try
+        {
+            var settings = new ServerSettings
+            {
+                SettingsDirectory = tempFolder,
+                AudioIssueDetectionEnabled = true,
+                SimpleAudioIssueDetection = false,
+                AudioMatchToleranceDb = 15.0,
+                AudioLagWindowSeconds = 1.8
+            };
+            settings.Save(tempFolder);
+
+            var fakeAudio = new FakeAudioMonitor();
+            bool? callbackEnabled = null;
+            using var form = new ServerSettingsForm(
+                settings,
+                fakeAudio,
+                _ => { },
+                _ => { },
+                _ => { },
+                onAudioDetectionEnabledChanged: e => callbackEnabled = e);
+            _ = form.Handle;
+
+            Assert.IsTrue(form.EnableAudioDetectionCheckBox.Checked);
+            Assert.IsTrue(form.ObsAudioComboBox.Enabled);
+            Assert.IsTrue(form.AudioLagWindowTrackBar.Enabled);
+            Assert.IsTrue(form.SimpleAudioIssueDetectionCheckBox.Enabled);
+            Assert.IsTrue(form.AudioMatchToleranceTrackBar.Enabled);
+
+            // Uncheck -> saves immediately, invokes callback, disables dependent controls, keeps ObsAudioComboBox enabled
+            form.EnableAudioDetectionCheckBox.Checked = false;
+
+            Assert.IsFalse(settings.AudioIssueDetectionEnabled);
+            Assert.IsFalse(callbackEnabled!.Value);
+            Assert.IsTrue(form.ObsAudioComboBox.Enabled, "OBS audio device dropdown must remain enabled");
+            Assert.IsFalse(form.AudioLagWindowTrackBar.Enabled);
+            Assert.IsFalse(form.SimpleAudioIssueDetectionCheckBox.Enabled);
+            Assert.IsFalse(form.AudioMatchToleranceTrackBar.Enabled);
+            Assert.AreEqual(15.0, settings.AudioMatchToleranceDb);
+            Assert.AreEqual(1.8, settings.AudioLagWindowSeconds);
+            Assert.IsFalse(ServerSettings.Load(tempFolder).AudioIssueDetectionEnabled);
+
+            // Re-check -> restores controls and saved values
+            form.EnableAudioDetectionCheckBox.Checked = true;
+
+            Assert.IsTrue(settings.AudioIssueDetectionEnabled);
+            Assert.IsTrue(callbackEnabled.Value);
+            Assert.IsTrue(form.AudioLagWindowTrackBar.Enabled);
+            Assert.IsTrue(form.SimpleAudioIssueDetectionCheckBox.Enabled);
+            Assert.IsTrue(form.AudioMatchToleranceTrackBar.Enabled);
+            Assert.AreEqual(15, form.AudioMatchToleranceTrackBar.Value);
+            Assert.AreEqual(18, form.AudioLagWindowTrackBar.Value);
+        }
+        finally
+        {
+            if (Directory.Exists(tempFolder)) Directory.Delete(tempFolder, true);
+        }
+    }
+
+    [TestMethod]
+    public void ServerTrayApplicationContext_AudioIssueDetectionDisabled_StartupAndLiveToggle_ControlsResourcesAndKeepsDeviceAlerts()
+    {
+        var tempFolder = TestDirectory.Create("ServerAudioDisableIntegration");
+        try
+        {
+            int port = 14121;
+            var settings = new ServerSettings
+            {
+                SettingsDirectory = tempFolder,
+                Port = port,
+                IsPaused = false,
+                ObsIp = "127.0.0.1",
+                ObsAudioDevice = "Game Audio",
+                AudioIssueDetectionEnabled = false
+            };
+            var fakeAudio = new FakeAudioMonitor();
+            using var broadcaster = new UdpBroadcaster(port);
+            var fakeObs = new FakeObsMonitor
+            {
+                IsConnected = true,
+                AvailableInputs = new List<string> { "Game Audio" },
+                IsCaptureDeviceDisconnected = false,
+                IsCaptureDeviceMuted = false
+            };
+            var silenceDetector = new ConditionalSilenceDetector(consecutiveReadingsRequired: 1);
+            var correlationEngine = new AudioCorrelationEngine(silenceDetector: silenceDetector, lagWindowSeconds: 0.0);
+
+            using var context = new ServerTrayApplicationContext(settings, fakeAudio, broadcaster, fakeObs, correlationEngine);
+
+            // Startup with AudioIssueDetectionEnabled = false: receiver stopped, OBS metering disabled, engine disabled
+            Assert.IsFalse(context.TelemetryReceiver.IsListening, "UDP telemetry receiver must not listen when audio issue detection is disabled at startup");
+            Assert.IsFalse(fakeObs.AudioMeteringEnabled);
+            Assert.IsFalse(correlationEngine.IsEnabled);
+
+            // Port change while disabled must NOT start the receiver
+            context.TelemetryReceiver.SetPort(14122);
+            Assert.AreEqual(14122, context.TelemetryReceiver.Port);
+            Assert.IsFalse(context.TelemetryReceiver.IsListening);
+
+            // Capture device missing / muted alerts MUST still remain active while detection is disabled
+            fakeObs.IsCaptureDeviceMuted = true;
+            fakeObs.TriggerStatusUpdated();
+            Assert.IsTrue((context.LastAlerts & AlertFlags.ObsCaptureDeviceMuted) != 0);
+
+            fakeObs.IsCaptureDeviceMuted = false;
+            fakeObs.IsCaptureDeviceDisconnected = true;
+            fakeObs.TriggerStatusUpdated();
+            Assert.IsTrue((context.LastAlerts & AlertFlags.ObsCaptureDeviceDisconnected) != 0);
+
+            fakeObs.IsCaptureDeviceDisconnected = false;
+            fakeObs.TriggerStatusUpdated();
+
+            // Enable live -> receiver starts listening, OBS metering & engine enabled, and sound issue can trigger
+            context.SetAudioIssueDetectionEnabled(true);
+            Assert.IsTrue(context.TelemetryReceiver.IsListening);
+            Assert.IsTrue(fakeObs.AudioMeteringEnabled);
+            Assert.IsTrue(correlationEngine.IsEnabled);
+
+            correlationEngine.ProcessClientReading(-20.0);
+            fakeObs.TriggerStatusUpdated();
+            Assert.IsTrue((context.LastAlerts & AlertFlags.ObsSoundCaptureIssue) != 0);
+
+            // Disable live -> receiver stops, OBS metering & engine disabled, active ObsSoundCaptureIssue clears immediately
+            context.SetAudioIssueDetectionEnabled(false);
+            Assert.IsFalse(context.TelemetryReceiver.IsListening);
+            Assert.IsFalse(fakeObs.AudioMeteringEnabled);
+            Assert.IsFalse(correlationEngine.IsEnabled);
+            Assert.IsFalse(correlationEngine.HasSoundIssue);
+            Assert.IsFalse((context.LastAlerts & AlertFlags.ObsSoundCaptureIssue) != 0);
         }
         finally
         {

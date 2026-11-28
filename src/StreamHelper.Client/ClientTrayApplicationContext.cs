@@ -66,8 +66,10 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
         _audioMonitor = audioMonitor ?? new WindowsAudioMonitor();
         _obsMonitor = obsMonitor ?? new ObsMonitor();
         _obsMonitor.SetRetryTimeout(_settings.RetryTimeout);
+        _obsMonitor.SetAudioMeteringEnabled(_settings.AudioIssueDetectionEnabled);
         _correlationEngine = correlationEngine ?? new AudioCorrelationEngine(retryTimeoutSeconds: _settings.RetryTimeout);
         _correlationEngine.Configure(_settings.AudioMatchToleranceDb, _settings.SimpleAudioIssueDetection, _settings.AudioLagWindowSeconds, _settings.RetryTimeout);
+        _correlationEngine.SetEnabled(_settings.AudioIssueDetectionEnabled);
         _telemetrySender = telemetrySender ?? new ClientAudioTelemetrySender();
         _trayCycler = new TrayAlertCycler(_syncContext);
         _activeMode = _settings.Mode;
@@ -211,10 +213,12 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
 
         if (_activeMode == ClientMode.SinglePc)
         {
+            _correlationEngine.SetEnabled(_settings.AudioIssueDetectionEnabled);
             _correlationEngine.Configure(_settings.AudioMatchToleranceDb, _settings.SimpleAudioIssueDetection, _settings.AudioLagWindowSeconds, _settings.RetryTimeout);
             _udpListener.Stop();
             _audioMonitor.StartMonitoring(_settings.MicrophoneId, _settings.RetryTimeout);
             _obsMonitor.SetRetryTimeout(_settings.RetryTimeout);
+            _obsMonitor.SetAudioMeteringEnabled(_settings.AudioIssueDetectionEnabled);
 
             if (!string.IsNullOrEmpty(_settings.ObsIp))
             {
@@ -227,7 +231,7 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
                 }
             }
 
-            if (_settings.GameAudioMonitoringEnabled)
+            if (_settings.AudioIssueDetectionEnabled && _settings.GameAudioMonitoringEnabled)
             {
                 _telemetrySender.ConfigureSinglePc(_correlationEngine);
                 _telemetrySender.Start(_settings.GameAudioOutputDeviceId);
@@ -339,11 +343,12 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
 
         if (_activeMode == ClientMode.SinglePc)
         {
+            bool detectionEnabled = _settings.AudioIssueDetectionEnabled;
             bool micDisconnected = !_audioMonitor.IsConnected;
             bool micMuted = _audioMonitor.IsMuted;
             bool obsAudioDisconnected = _obsMonitor.IsAudioSourceMissing;
             bool obsAudioMuted = _obsMonitor.IsAudioSourceMuted;
-            bool isNotInActiveScene = !_obsMonitor.IsAudioSourceInCurrentScene;
+            bool isNotInActiveScene = detectionEnabled && !_obsMonitor.IsAudioSourceInCurrentScene;
 
             _correlationEngine.UpdateSuppressionStates(obsAudioDisconnected, obsAudioMuted, isNotInActiveScene);
 
@@ -364,10 +369,10 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
 
                 if (obsAudioDisconnected) alerts |= AlertFlags.ObsCaptureDeviceDisconnected;
                 else if (obsAudioMuted) alerts |= AlertFlags.ObsCaptureDeviceMuted;
-                else if (!isNotInActiveScene && _correlationEngine.HasSoundIssue) alerts |= AlertFlags.ObsSoundCaptureIssue;
+                else if (detectionEnabled && !isNotInActiveScene && _correlationEngine.HasSoundIssue) alerts |= AlertFlags.ObsSoundCaptureIssue;
             }
 
-            if (_settings.GameAudioMonitoringEnabled)
+            if (detectionEnabled && _settings.GameAudioMonitoringEnabled)
             {
                 if (string.IsNullOrWhiteSpace(_settings.GameAudioOutputDeviceId))
                 {
@@ -529,7 +534,7 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
 
                     if (!_settings.IsPaused)
                     {
-                        if (enabled)
+                        if (enabled && (_activeMode == ClientMode.DualPc || _settings.AudioIssueDetectionEnabled))
                         {
                             if (_activeMode == ClientMode.SinglePc)
                             {
@@ -576,7 +581,8 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
                         _obsMonitor.SetSkippedFramesPeriod(period);
                         UpdateAllStates();
                     }
-                });
+                },
+                onAudioDetectionEnabledChanged: SetAudioIssueDetectionEnabled);
 
             _settingsForm.FormClosed += (_, _) =>
             {
@@ -592,6 +598,33 @@ public sealed class ClientTrayApplicationContext : ApplicationContext
             _settingsForm.BringToFront();
             _settingsForm.Activate();
         }
+    }
+
+    internal void SetAudioIssueDetectionEnabled(bool enabled)
+    {
+        PostToUiThread(() =>
+        {
+            AppLogger.Info($"[Client] Audio issue detection enabled changed: {enabled}");
+            _settings.AudioIssueDetectionEnabled = enabled;
+
+            if (_activeMode == ClientMode.SinglePc)
+            {
+                _obsMonitor.SetAudioMeteringEnabled(enabled);
+                _correlationEngine.SetEnabled(enabled);
+
+                if (!_settings.IsPaused && enabled && _settings.GameAudioMonitoringEnabled)
+                {
+                    _telemetrySender.ConfigureSinglePc(_correlationEngine);
+                    _telemetrySender.Start(_settings.GameAudioOutputDeviceId);
+                }
+                else
+                {
+                    _telemetrySender.Stop();
+                }
+            }
+
+            UpdateAllStates();
+        });
     }
 
     private void OnDonateClicked(object? sender, EventArgs e)

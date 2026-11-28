@@ -577,6 +577,125 @@ public sealed class ObsMonitorTests
         Assert.AreEqual(ObsConnectionState.Connected, monitor.ConnectionState);
         Assert.IsTrue(connectionStates.Contains(ObsConnectionState.Connected), "ConnectionStateChanged should have fired with Connected");
     }
+
+    [TestMethod]
+    public async Task ObsMonitor_ConnectWithAudioMeteringDisabled_IdentifiesWithoutVolumeMetersSubscription()
+    {
+        int port = GetFreePort();
+        using var mockServer = new MockObsWebSocketServer(port, password: null);
+        mockServer.SetInputs(new[]
+        {
+            new { inputName = "Game Audio", inputKind = "wasapi_output_capture" }
+        });
+        mockServer.SetSpecialInputs(new { });
+        mockServer.SetCurrentProgramScene("Main Scene");
+        mockServer.SetSceneItems("Main Scene", Array.Empty<object>());
+        mockServer.Start();
+
+        using var monitor = new ObsMonitor("127.0.0.1", port, password: null, retryTimeoutSeconds: 1, audioDeviceName: "Game Audio");
+        monitor.SetAudioMeteringEnabled(false);
+        Assert.IsFalse(monitor.AudioMeteringEnabled);
+
+        monitor.Start();
+
+        var timeout = DateTime.UtcNow.AddSeconds(5);
+        while (!monitor.IsConnected && DateTime.UtcNow < timeout)
+        {
+            await Task.Delay(50);
+        }
+        Assert.IsTrue(monitor.IsConnected);
+
+        await Task.Delay(200);
+
+        Assert.AreEqual(77, mockServer.LastIdentifySubscriptions, "Identify must omit InputVolumeMeters (65536) when audio metering is disabled");
+        Assert.IsTrue(monitor.IsAudioSourceInCurrentScene, "Scene presence must be treated as true when audio metering is disabled");
+        Assert.IsFalse(mockServer.HasReceivedRequest("GetCurrentProgramScene"), "Scene polling must be skipped when audio metering is disabled");
+        Assert.IsFalse(mockServer.HasReceivedRequest("GetSceneItemList"), "Scene item polling must be skipped when audio metering is disabled");
+    }
+
+    [TestMethod]
+    public async Task ObsMonitor_SetAudioMeteringEnabled_TogglesLiveViaReidentifyAndGatesMetersAndSceneChecks()
+    {
+        int port = GetFreePort();
+        using var mockServer = new MockObsWebSocketServer(port, password: null);
+        mockServer.SetInputs(new[]
+        {
+            new { inputName = "Game Audio", inputKind = "wasapi_output_capture" }
+        });
+        mockServer.SetSpecialInputs(new { });
+        mockServer.SetCurrentProgramScene("Silent Scene");
+        mockServer.SetSceneItems("Silent Scene", Array.Empty<object>());
+        mockServer.Start();
+
+        using var monitor = new ObsMonitor("127.0.0.1", port, password: null, retryTimeoutSeconds: 1, audioDeviceName: "Game Audio");
+        int meterCount = 0;
+        monitor.AudioMeterReceived += _ => Interlocked.Increment(ref meterCount);
+
+        monitor.Start();
+
+        var timeout = DateTime.UtcNow.AddSeconds(5);
+        while (!monitor.IsConnected && DateTime.UtcNow < timeout)
+        {
+            await Task.Delay(50);
+        }
+        Assert.IsTrue(monitor.IsConnected);
+        Assert.AreEqual(65613, mockServer.LastIdentifySubscriptions);
+
+        // Wait for scene presence check to mark Game Audio as absent from Silent Scene
+        var sceneTimeout = DateTime.UtcNow.AddSeconds(3);
+        while (monitor.IsAudioSourceInCurrentScene && DateTime.UtcNow < sceneTimeout)
+        {
+            await Task.Delay(50);
+        }
+        Assert.IsFalse(monitor.IsAudioSourceInCurrentScene);
+
+        // Disable audio metering live -> must send OpCode 3 Reidentify (77), clear scene suppression, and ignore meters
+        monitor.SetAudioMeteringEnabled(false);
+
+        var reidTimeout = DateTime.UtcNow.AddSeconds(3);
+        while (mockServer.ReidentifyCount < 1 && DateTime.UtcNow < reidTimeout)
+        {
+            await Task.Delay(25);
+        }
+        Assert.AreEqual(1, mockServer.ReidentifyCount);
+        Assert.AreEqual(77, mockServer.LastReidentifySubscriptions);
+        Assert.IsTrue(monitor.IsAudioSourceInCurrentScene);
+
+        mockServer.ClearReceivedRequests();
+        await mockServer.BroadcastVolumeMeterEventAsync("Game Audio", 0.5, 0.25);
+        await Task.Delay(150);
+        Assert.AreEqual(0, Volatile.Read(ref meterCount), "Volume meter events must be ignored while audio metering is disabled");
+
+        // Mute monitoring must still work while audio metering is disabled
+        await mockServer.BroadcastInputMuteChangedEventAsync("Game Audio", true);
+        var muteTimeout = DateTime.UtcNow.AddSeconds(2);
+        while (!monitor.IsCaptureDeviceMuted && DateTime.UtcNow < muteTimeout)
+        {
+            await Task.Delay(25);
+        }
+        Assert.IsTrue(monitor.IsCaptureDeviceMuted, "Mute monitoring must remain active when audio metering is disabled");
+
+        // No scene RPCs should have been sent while disabled
+        Assert.IsFalse(mockServer.HasReceivedRequest("GetSceneItemList"));
+
+        // Re-enable audio metering live -> Reidentify (65613) and meters resume
+        monitor.SetAudioMeteringEnabled(true);
+        reidTimeout = DateTime.UtcNow.AddSeconds(3);
+        while (mockServer.ReidentifyCount < 2 && DateTime.UtcNow < reidTimeout)
+        {
+            await Task.Delay(25);
+        }
+        Assert.AreEqual(2, mockServer.ReidentifyCount);
+        Assert.AreEqual(65613, mockServer.LastReidentifySubscriptions);
+
+        await mockServer.BroadcastVolumeMeterEventAsync("Game Audio", 0.5, 0.25);
+        var meterTimeout = DateTime.UtcNow.AddSeconds(2);
+        while (Volatile.Read(ref meterCount) < 1 && DateTime.UtcNow < meterTimeout)
+        {
+            await Task.Delay(25);
+        }
+        Assert.IsTrue(Volatile.Read(ref meterCount) >= 1, "Volume meter events must resume after re-enabling audio metering");
+    }
 }
 
 
@@ -593,6 +712,27 @@ internal sealed class MockObsWebSocketServer : IDisposable
     private string _currentProgramSceneName = "Scene 1";
     private readonly Dictionary<string, object> _scenes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, object> _groups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _receivedRequests = new();
+
+    public int? LastIdentifySubscriptions { get; private set; }
+    public int? LastReidentifySubscriptions { get; private set; }
+    public int ReidentifyCount { get; private set; }
+
+    public bool HasReceivedRequest(string requestType)
+    {
+        lock (_receivedRequests)
+        {
+            return _receivedRequests.Contains(requestType);
+        }
+    }
+
+    public void ClearReceivedRequests()
+    {
+        lock (_receivedRequests)
+        {
+            _receivedRequests.Clear();
+        }
+    }
 
     public void SetInputs(object inputs) => _customInputs = inputs;
     public void SetSpecialInputs(object specialInputs) => _customSpecialInputs = specialInputs;
@@ -699,6 +839,11 @@ internal sealed class MockObsWebSocketServer : IDisposable
                 if (op == 1) // Identify
                 {
                     var d = root.GetProperty("d");
+                    if (d.TryGetProperty("eventSubscriptions", out var subProp))
+                    {
+                        LastIdentifySubscriptions = subProp.GetInt32();
+                    }
+
                     if (!string.IsNullOrEmpty(_password))
                     {
                         var secret = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(_password + salt)));
@@ -723,11 +868,37 @@ internal sealed class MockObsWebSocketServer : IDisposable
                     };
                     await SendMessageAsync(JsonSerializer.Serialize(identifiedMsg)).ConfigureAwait(false);
                 }
+                else if (op == 3) // Reidentify
+                {
+                    var d = root.GetProperty("d");
+                    if (d.TryGetProperty("eventSubscriptions", out var subProp))
+                    {
+                        LastReidentifySubscriptions = subProp.GetInt32();
+                    }
+                    ReidentifyCount++;
+
+                    var identifiedMsg = new Dictionary<string, object>
+                    {
+                        ["op"] = 2,
+                        ["d"] = new Dictionary<string, object>
+                        {
+                            ["negotiatedRpcVersion"] = 1
+                        }
+                    };
+                    await SendMessageAsync(JsonSerializer.Serialize(identifiedMsg)).ConfigureAwait(false);
+                }
                 else if (op == 6) // Request
                 {
                     var d = root.GetProperty("d");
                     var reqType = d.GetProperty("requestType").GetString();
                     var reqId = d.GetProperty("requestId").GetString();
+                    if (!string.IsNullOrEmpty(reqType))
+                    {
+                        lock (_receivedRequests)
+                        {
+                            _receivedRequests.Add(reqType);
+                        }
+                    }
 
                     object respData = new { };
                     if (reqType == "GetStreamStatus")
